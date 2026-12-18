@@ -1,116 +1,125 @@
-# Mesina Farms Webmail 1.3.0
+# Mesina Farms Webmail 1.3.1
 
-Standalone Purelymail-powered webmail for `email.mesina.farm`. Docker Compose + PostgreSQL 16.
+Business webmail for `email.mesina.farm`, using Purelymail IMAP/SMTP, Node.js 22, Docker Compose and PostgreSQL 16.
 
-## 1.2.0 changes
-- Server-side pagination (30 messages per page) and search across sender, recipient, subject and body.
-- Sanitized HTML email display with remote images blocked by default and an explicit per-message load action.
-- PDF inline preview, rich-text composition, reply quoting and forwarding.
-- Saved per-mailbox email templates and profile signatures.
-- Custom IMAP folder creation and navigation.
-- Lightweight conversation grouping by normalized subject and correspondent.
-- Existing PostgreSQL data is preserved; no database migration is required.
+## Release 1.3.1 — Trash management and 25-day retention
 
-## 1.1.0 changes
-- Removed the Purelymail credential helper line from the login page.
-- Refreshed the workspace with a clean, Twenty CRM-inspired responsive interface.
-- Added hover, active, and keyboard focus feedback to navigation and action controls.
-- Fixed company logo uploads for PNG, JPG/JPEG, and WEBP, with actual file-signature validation and a 5 MB limit.
-- Added multi-file outgoing attachments (up to 10 files, 20 MB each, 25 MB combined).
-- Added incoming attachment display and authenticated attachment retrieval.
-- Image attachments (PNG, JPEG, GIF, WEBP) preview inside the message; other file types open as downloads.
-- Added MIME message parsing and branding HEX color validation.
+- Delete moves messages to the mailbox's IMAP Trash folder; it does not immediately delete them.
+- Restore returns a tracked message to its original folder.
+- Users can permanently delete one Trash message after confirmation or empty the entire Trash folder after typing `EMPTY`.
+- Messages moved to Trash by this application are eligible for automatic permanent deletion 25 days after the recorded move time.
+- A server-side worker checks at startup and every six hours. Deletion may therefore occur up to approximately six hours after the 25-day threshold, subject to server availability and successful IMAP authentication.
+- The worker runs while users are signed out by using AES-256-GCM encrypted mailbox credentials stored in PostgreSQL.
+- The app displays the retention expiry date and remaining days for tracked Trash messages.
+- Trash actions and automatic deletion are written to the audit log.
+- Right-click any message for Reply, Reply All, Forward, Archive, Move to, Mark read/unread, Star/Unstar, Junk/Not Junk, Create auto-move rule, Trash, Restore and permanent deletion (the applicable actions depend on the current folder).
 
-## Included capabilities
-- Purelymail IMAP login; no local mailbox passwords are stored.
-- IMAP folder listing and paginated mailbox view.
-- Send email through Purelymail SMTP.
-- Admin mailbox creation, password reset, deletion, aliases/routing, audit log, profiles and branding.
-- PostgreSQL-backed sessions, profiles, settings and audit history.
+### Credential storage and automatic cleanup
 
-## Fresh install (Ubuntu 22.04/24.04)
-1. Install Docker Engine and the Docker Compose plugin using the official guide: https://docs.docker.com/engine/install/ubuntu/
-2. Extract the ZIP and enter the folder:
+See [`TRASH-RETENTION.md`](TRASH-RETENTION.md) for the retention workflow and operational details.
+
+`CREDENTIAL_ENCRYPTION_KEY` must be exactly 64 hexadecimal characters (32 bytes). Generate it with:
+
+```bash
+openssl rand -hex 32
+```
+
+After deploying 1.3.1, each mailbox owner must sign in once so the app can save that mailbox's credential encrypted for background cleanup. Credentials are refreshed on successful login and after an in-app password change. If an administrator resets a mailbox password, its saved encrypted credential is removed; the mailbox owner must sign in again with the new password. If a credential becomes invalid, the worker logs the failure and leaves the messages untouched.
+
+Keep `CREDENTIAL_ENCRYPTION_KEY` private and backed up securely with `.env`. Do not change or regenerate it during an upgrade: existing encrypted credentials cannot be decrypted with a different key. Restrict access to the PostgreSQL volume and database backups because they contain encrypted mailbox credentials and other business data.
+
+Messages already in Trash before 1.3.1 are not automatically purged because the app has no reliable timestamp for when they were moved there. They can still be manually restored or permanently removed. Only messages moved into Trash after the app records their move time receive the 25-day policy.
+
+## Included business features from 1.3.0
+
+- Shared company address book and department assignments.
+- User roles: User, Manager, Administrator and Super Admin.
+- Scheduled email sending and cancellation.
+- Automatic per-mailbox rules with a background worker for new Inbox messages.
+
+Not included in this release: delegated shared mailbox access, switching between multiple authenticated mailbox identities, and attachments on scheduled messages.
+
+## Fresh installation
+
+1. Install Docker Engine and the Docker Compose plugin using the official Docker guide: https://docs.docker.com/engine/install/ubuntu/
+2. Extract the ZIP and enter the release directory:
+
    ```bash
-   unzip mesina-farms-webmail-v1.2.0-fresh-install.zip
-   cd mesina-farms-webmail-v1.2.0
+   unzip mesina-farms-webmail-v1.3.1-fresh-install.zip
+   cd mesina-farms-webmail-v1.3.1
    cp .env.example .env
    ```
 3. Generate secrets:
+
    ```bash
-   openssl rand -hex 48
-   openssl rand -hex 32
+   openssl rand -hex 48   # SESSION_SECRET
+   openssl rand -hex 32   # CREDENTIAL_ENCRYPTION_KEY
+   openssl rand -hex 32   # POSTGRES_PASSWORD
    ```
-   Set unique values for `SESSION_SECRET`, `POSTGRES_PASSWORD`, and `CREDENTIAL_ENCRYPTION_KEY` in `.env`. The credential key must be exactly 64 hexadecimal characters.
-4. Configure `PURELYMAIL_API_TOKEN`, `BOOTSTRAP_ADMIN_EMAIL`, `PURELYMAIL_DEFAULT_DOMAIN`, and `APP_URL=https://email.mesina.farm`.
-5. Keep `APP_BIND=127.0.0.1` when a reverse proxy runs on the same host, and `SESSION_SECURE=true` behind HTTPS.
-6. Start:
+4. Set the generated values in `.env`. `CREDENTIAL_ENCRYPTION_KEY` must be exactly 64 hexadecimal characters. Configure `PURELYMAIL_API_TOKEN`, `BOOTSTRAP_ADMIN_EMAIL`, `PURELYMAIL_DEFAULT_DOMAIN`, and `APP_URL=https://email.mesina.farm`.
+5. Keep `APP_BIND=127.0.0.1` when a reverse proxy runs on the same host. Keep `SESSION_SECURE=true` behind HTTPS.
+6. Run:
+
    ```bash
    chmod +x install.sh update.sh scripts/*.sh
    ./install.sh
    ```
 
-The app listens on `127.0.0.1:3000` by default. Configure Nginx Proxy Manager or another reverse proxy to forward HTTPS traffic for `email.mesina.farm` to port 3000 over HTTP on the host.
+The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for `email.mesina.farm` to forward HTTPS traffic to the host's port 3000.
 
-## Logo upload
-Sign in as the application Super Admin, open Administration → Branding, choose a PNG, JPG/JPEG, or WEBP image (maximum 5 MB), then select **Upload logo**. The logo is persisted in `./branding`, mounted at `/app/branding` in the container.
+## Upgrade from 1.3.0
 
-## Email attachments
-Compose an email and use **Attach files**. Maximum 10 files, 20 MB per file, and 25 MB combined. Incoming image attachments in PNG, JPEG, GIF, or WEBP are previewed in the message view. PDF attachments can be previewed inline in supported browsers; other attachments are served as downloads. All attachment requests require an authenticated mailbox session.
+1. Back up PostgreSQL, `branding/`, `uploads/`, and `.env` securely before changing files.
+2. Stop before running any destructive Docker commands. **Do not run `docker compose down -v`, delete the PostgreSQL volume, or change the Compose project name.**
+3. Extract the v1.3.1 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
+4. In the existing application directory, verify that `.env` contains a valid, stable `CREDENTIAL_ENCRYPTION_KEY` (64 hex characters). Keep the existing key if already configured; if the previous release did not have one, generate it once and retain it securely.
+5. Run:
+
+   ```bash
+   chmod +x install.sh update.sh scripts/*.sh
+   ./update.sh
+   ```
+
+   The update script creates a database and assets backup, rebuilds the app image, and recreates the application container without deleting the named PostgreSQL volume.
+6. Verify:
+
+   ```bash
+   docker compose ps
+   docker compose logs --tail=100 webmail
+   curl -i http://127.0.0.1:3000/api/health
+   ```
+
+   The health response should report version `1.3.1`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
+
+The database initialization is additive and creates the new retention tables automatically. No manual SQL migration is required.
 
 ## Backup and restore
+
 ```bash
 ./scripts/backup.sh
 ./scripts/restore.sh backups/mesina-webmail-YYYYMMDD-HHMMSS.sql.gz
 ```
-The backup script saves PostgreSQL plus `branding/` and `uploads/` as separate archives. Keep a separate secure copy of `.env`; it contains secrets. The `uploads/` directory is retained for future application use; this release streams email attachments through the mail server and does not persist them in uploads.
 
-## Update
-Run `./update.sh` from the extracted application directory. It runs the configured backup script, rebuilds the image, and restarts the app. Keep a copy of `.env`, PostgreSQL backups, and `branding/` before updating.
+Backups include PostgreSQL plus `branding/` and `uploads/` archives. Keep `.env` in a separate secure backup; it contains the session secret, database password and encryption key. Restore replaces the current database and requires explicit confirmation.
 
 ## Purelymail connection defaults
-- IMAP: `imap.purelymail.com:993` TLS
-- SMTP: `smtp.purelymail.com:465` TLS
-- API base: `https://purelymail.com`
-- API token header: `Purelymail-Api-Token`
 
-## Security notes
-- Use HTTPS; do not expose port 3000 directly to the public internet.
-- Protect `.env` (`chmod 600 .env`), PostgreSQL volumes, backups, and branding assets.
-- The mailbox password is encrypted in the server-side PostgreSQL session using AES-256-GCM. Changing `CREDENTIAL_ENCRYPTION_KEY` invalidates active sessions.
-- Email message bodies are displayed as plain text in this release; HTML email rendering is intentionally not enabled. Raster image attachments are previewed through authenticated endpoints.
-- Validate Purelymail API administration operations with a noncritical mailbox before production use.
+- IMAP: `imap.purelymail.com:993` with TLS.
+- SMTP: `smtp.purelymail.com:465` with TLS.
+- API base: `https://purelymail.com`.
+- API authentication header: `Purelymail-Api-Token`.
 
+Validate Purelymail API administration actions with a noncritical mailbox before managing live accounts.
 
-## Mailbox productivity (1.2.0)
-- Mailbox list defaults to 30 messages per page; use Newer/Older controls to navigate. Search checks sender, recipient, subject and body and displays up to the latest 500 matches.
-- HTML message content is sanitized before display. Remote images are not loaded until the user selects **Load remote images**.
-- Create custom folders with the ＋ control beside mailbox search. Folder creation is performed on the Purelymail IMAP mailbox.
-- Use the composer formatting controls for bold and italic. Save reusable templates per mailbox and insert them by selecting a template number. Profile signatures are appended to new messages.
-- Conversation grouping is a visual grouping of messages with matching normalized subject and sender on the current page; it is not a full server-side conversation archive.
+## Security and operations
 
-## Upgrade from 1.1.0
-1. Back up PostgreSQL and the `branding/` directory before upgrading.
-2. Extract the 1.2.0 package into the deployment directory (or copy the updated source files into the existing deployment). Preserve `.env`, `branding/`, `uploads/` and the existing Docker volume.
-3. Run `docker compose build --pull && docker compose up -d`.
-4. Check `docker compose logs -f webmail` and `curl http://127.0.0.1:3000/api/health`.
-
-The 1.2.0 release uses the existing tables (`user_profiles`, `mail_templates`, `app_settings`, `audit_logs`, and PostgreSQL sessions); no destructive SQL or migration is needed. Do not delete the existing PostgreSQL volume.
+- Use HTTPS and do not expose port 3000 directly to the public internet.
+- Protect `.env` (`chmod 600`), the PostgreSQL volume, backups and branding assets.
+- HTML email is sanitized before display; remote images are blocked until the user explicitly loads them.
+- Attachments are fetched from IMAP through authenticated endpoints; supported image and PDF types can be previewed inline.
+- The background retention worker needs a running Webmail application, a valid saved mailbox credential, and IMAP permission to move and permanently delete messages.
+- If the worker cannot safely match a message after IMAP UIDVALIDITY changes, it leaves the message untouched and logs a warning rather than risking deletion of another email.
 
 
-## Version 1.3.0 business management features
-
-### Shared company directory
-Authenticated users can search the shared directory. Manager, Administrator and Super Admin roles can add contacts. Super Admin can assign user roles and departments in Administration → Departments & roles. A user profile appears in the role editor after that mailbox has signed in at least once.
-
-### Scheduled sending
-Use the optional “Schedule send” field in the composer. The worker checks due messages every 15 seconds. Scheduled messages are text/HTML only (attachments are not retained). Mailbox credentials are encrypted with `CREDENTIAL_ENCRYPTION_KEY` until dispatch and cleared after success/failure. Changing the encryption key while messages are queued makes those messages unsendable; dispatch or cancel them before rotating the key.
-
-### Mail rules
-This release adds the per-mailbox rule data/API foundation. Rules can be defined by sender, subject or recipient and configured to mark read, star or move messages. Automatic IMAP rule execution and forwarding are not included yet; do not treat saved rules as active automation.
-
-### Department and mailbox notes
-Departments currently classify users and contacts; they do not create mailboxes or change Purelymail routing. Existing Purelymail mailbox and alias administration remains unchanged. Full delegated access to a shared mailbox and switching between multiple authenticated mailboxes are not provided in this release.
-
-### Upgrade from 1.2.0
-Back up PostgreSQL and the `branding/` and `uploads/` directories. Preserve `.env` and the existing `postgres_data` volume. Extract the new package over a separate working directory, copy your existing `.env`, then run `docker compose build --pull && docker compose up -d`. The application applies additive `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements at startup. Do not remove the database volume.
+## Right-click actions and automatic rules (v1.3.1)
+Right-click any message in the message list to reply, reply all, forward, archive, move, mark read/unread, star/unstar, move to Junk or Not Junk, create an automatic move rule, move to Trash, restore, or permanently delete (when in Trash). Automatic rules inspect new Inbox messages every five minutes and can match sender, subject, or recipient text; actions are move-to-folder, mark-read, or star. Rules are per mailbox and can be enabled/disabled or deleted in **Mail rules**. Rules created now do not retroactively process older mail.

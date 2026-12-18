@@ -5,6 +5,11 @@ if ! command -v docker >/dev/null 2>&1; then echo "Docker is required. Install D
 if ! docker compose version >/dev/null 2>&1; then echo "Docker Compose plugin is required."; exit 1; fi
 if [[ ! -f .env ]]; then cp .env.example .env; echo "Created .env. Edit it and set API token, admin email and secrets, then run ./install.sh again."; exit 0; fi
 grep -q 'REPLACE_WITH' .env && { echo "Replace all REPLACE_WITH values in .env first."; exit 1; } || true
+key="$(sed -n 's/^CREDENTIAL_ENCRYPTION_KEY=//p' .env | tail -n1 | tr -d '\r\"\047')"
+if [[ ! "$key" =~ ^[a-fA-F0-9]{64}$ ]]; then
+  echo "CREDENTIAL_ENCRYPTION_KEY must be exactly 64 hexadecimal characters (generate with: openssl rand -hex 32)."
+  exit 1
+fi
 chmod 600 .env
 mkdir -p branding uploads backups
 docker compose build --pull

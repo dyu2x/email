@@ -68,6 +68,12 @@ export async function initDb() {
       created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS mailbox_rules_email_idx ON mailbox_rules(email,enabled,priority);
+    CREATE TABLE IF NOT EXISTS mailbox_rule_state (
+      email text PRIMARY KEY,
+      uidvalidity text NOT NULL,
+      last_uid bigint NOT NULL DEFAULT 0,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
     CREATE TABLE IF NOT EXISTS scheduled_emails (
       id bigserial PRIMARY KEY,
       email text NOT NULL,
@@ -85,6 +91,27 @@ export async function initDb() {
       sent_at timestamptz
     );
     CREATE INDEX IF NOT EXISTS scheduled_emails_due_idx ON scheduled_emails(status,send_at);
+    -- Mailbox credentials are AES-256-GCM encrypted with CREDENTIAL_ENCRYPTION_KEY.
+    -- They are retained only to run the requested 25-day Trash retention worker.
+    CREATE TABLE IF NOT EXISTS mailbox_credentials (
+      email text PRIMARY KEY,
+      password_enc text NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS mail_trash_items (
+      id bigserial PRIMARY KEY,
+      email text NOT NULL,
+      trash_uidvalidity text NOT NULL,
+      trash_uid bigint NOT NULL,
+      message_id text NOT NULL DEFAULT '',
+      subject text NOT NULL DEFAULT '',
+      original_folder text NOT NULL DEFAULT 'INBOX',
+      internal_date timestamptz,
+      trashed_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE(email,trash_uidvalidity,trash_uid)
+    );
+    CREATE INDEX IF NOT EXISTS mail_trash_expiry_idx ON mail_trash_items(trashed_at);
+    CREATE INDEX IF NOT EXISTS mail_trash_mailbox_idx ON mail_trash_items(email);
   `);
   const admin = (process.env.BOOTSTRAP_ADMIN_EMAIL || "").trim().toLowerCase();
   if (admin) {
