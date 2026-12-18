@@ -1,15 +1,17 @@
-# v1.3.2 release QA report
+# v1.3.4 QA report
 
-## Verified locally
-- All five ImapFlow folder-listing call sites now await `list()` and consume the returned array.
-- Trash restore handler now initializes `record` from the database query result.
-- Trash move now issues `messageMove` while the source mailbox remains selected/locked.
-- Node.js syntax checks and shell syntax checks pass.
-- Release assertions and ZIP integrity checks pass.
+## Local checks performed
+- JavaScript syntax checks for all server and browser JavaScript files.
+- Shell syntax checks for installer, updater, backup, restore, and permission scripts.
+- Release assertions for version, async error forwarding, IMAP list calls, 25-day Trash retention, encrypted credentials, upload validation, healthcheck, and updater safety.
+- ZIP archive integrity check.
 
-## Not verified in this build environment
-- Live Docker image build and container startup.
-- Live Purelymail IMAP move/restore/delete behavior.
-- Real mailbox end-to-end test of 25-day expiry.
+## Deployment checks still required on the Proxmox host
+- Build and start with the existing `.env` and PostgreSQL volume.
+- Confirm `/api/health` returns HTTP 200 and Docker marks Webmail healthy.
+- Confirm `docker compose exec webmail sh -lc 'test -w /app/branding && test -w /app/uploads'`.
+- Upload a PNG no larger than 2 MB; verify the logo persists after container recreation.
+- Test message move to Trash from both the message action and context menu; restore; manual permanent delete; automatic 25-day retention.
+- Test automatic mailbox rules and review logs for unhandled rejections.
 
-Deploy first to the existing application directory after backing up PostgreSQL, `.env`, `branding/`, and `uploads/`. Preserve the existing PostgreSQL volume and `CREDENTIAL_ENCRYPTION_KEY`.
+No live Docker build or Purelymail IMAP/SMTP integration test was available in the build environment. Do not describe deployment-level tests as passed until run on the target host.

@@ -1,3 +1,4 @@
+import "express-async-errors";
 import "dotenv/config";
 import express from "express";
 import session from "express-session";
@@ -55,11 +56,13 @@ app.use(express.static(path.join(__dirname,"../public")));
 app.use("/branding",express.static("/app/branding"));
 
 const logoUpload = multer({
-  storage:multer.memoryStorage(), limits:{fileSize:5*1024*1024},
+  storage:multer.memoryStorage(), limits:{fileSize:2*1024*1024},
   fileFilter:(req,file,cb)=>{
     const ext=path.extname(file.originalname||"").toLowerCase();
     const allowed=[".png",".jpg",".jpeg",".webp"];
-    cb(null,allowed.includes(ext) && ["image/png","image/jpeg","image/jpg","image/webp","application/octet-stream",""].includes(file.mimetype));
+    const mimeAllowed=["image/png","image/jpeg","image/jpg","image/webp","application/octet-stream",""];
+    if(!allowed.includes(ext) || !mimeAllowed.includes(file.mimetype)) return cb(new Error("Choose a PNG, JPG or WEBP image (maximum 2 MB)."));
+    cb(null,true);
   }
 });
 const mailUpload = multer({
@@ -78,7 +81,7 @@ const csrf=(req,res,next)=>{
 app.use("/api",csrf);
 
 app.get("/api/health",async(req,res)=>{
-  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.2"}); }
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.4"}); }
   catch { res.status(503).json({ok:false}); }
 });
 app.get("/api/branding",async(req,res)=>{
@@ -512,7 +515,7 @@ app.put("/api/admin/branding",requireSuper,async(req,res)=>{
   res.json({ok:true});
 });
 app.post("/api/admin/branding/logo",requireSuper,logoUpload.single("logo"),async(req,res)=>{
-  if(!req.file) return res.status(400).json({error:"Choose a PNG, JPG or WEBP image (maximum 5 MB)."});
+  if(!req.file) return res.status(400).json({error:"Choose a PNG, JPG or WEBP image (maximum 2 MB)."});
   const b=req.file.buffer;
   let ext=null;
   if(b.length>8 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ext="png";
@@ -530,7 +533,7 @@ app.post("/api/admin/branding/logo",requireSuper,logoUpload.single("logo"),async
 app.use((err,req,res,next)=>{
   console.error(err);
   if(err instanceof multer.MulterError){
-    const message=err.code==="LIMIT_FILE_SIZE"?"File exceeds the upload size limit.":"Upload limit reached; reduce the number or size of files.";
+    const message=err.code==="LIMIT_FILE_SIZE"?"Logo exceeds the 2 MB upload limit.":(err.message||"Upload limit reached; reduce the number or size of files.");
     return res.status(400).json({error:message});
   }
   const msg=process.env.NODE_ENV==="production"?"The request could not be completed. Check server logs.":err.message;
@@ -639,4 +642,14 @@ async function purgeExpiredTrash() {
 }
 setTimeout(purgeExpiredTrash,60000).unref();
 setInterval(purgeExpiredTrash,6*60*60*1000).unref();
-app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.2)`));
+// Report bind-mount permission problems clearly at startup instead of failing only on upload.
+for (const dir of ["/app/branding", "/app/uploads"]) {
+  try {
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.access(dir, fs.constants.W_OK);
+    console.log(`Storage directory writable: ${dir}`);
+  } catch (err) {
+    console.error(`Storage directory is not writable: ${dir}. Run scripts/fix-permissions.sh on the host.`, err.message);
+  }
+}
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.4)`));

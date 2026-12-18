@@ -1,8 +1,16 @@
-# Mesina Farms Webmail 1.3.2
+# Mesina Farms Webmail 1.3.4
 
 Business webmail for `email.mesina.farm`, using Purelymail IMAP/SMTP, Node.js 22, Docker Compose and PostgreSQL 16.
 
-## Release 1.3.2 — IMAP Trash hotfix (includes v1.3.1 features)
+## Release 1.3.4 — Branding upload permissions hotfix
+
+- Fixes `EACCES: permission denied` when uploading a company logo or favicon. The installer and updater now set ownership of the host bind-mounted `branding/` and `uploads/` directories to UID/GID `1000:1000`, which is the unprivileged `node` user in `node:22-alpine`.
+- Adds `scripts/fix-permissions.sh` for manual repair. Run it as root from the release directory if permissions need to be corrected again.
+- Optimizes the Dockerfile to change ownership only on `/app/branding` and `/app/uploads`, rather than recursively chowning all of `/app` and `node_modules`.
+- The upload directory permission fix is included because it uses the same bind-mount pattern.
+
+
+## Release 1.3.4 — IMAP Trash hotfix (includes v1.3.1 features)
 
 - Corrected all five folder-listing calls to use `await client.list()` / `await c.list()` as required by ImapFlow.
 - Fixed a separate undefined `record` variable in the Trash restore handler.
@@ -49,8 +57,8 @@ Not included in this release: delegated shared mailbox access, switching between
 2. Extract the ZIP and enter the release directory:
 
    ```bash
-   unzip mesina-farms-webmail-v1.3.2-fresh-install.zip
-   cd mesina-farms-webmail-v1.3.2
+   unzip mesina-farms-webmail-v1.3.4-fresh-install.zip
+   cd mesina-farms-webmail-v1.3.4
    cp .env.example .env
    ```
 3. Generate secrets:
@@ -69,13 +77,15 @@ Not included in this release: delegated shared mailbox access, switching between
    ./install.sh
    ```
 
+The installer creates `branding/` and `uploads/` with ownership matching the container Node user. This is required because these paths are bind-mounted from the host.
+
 The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for `email.mesina.farm` to forward HTTPS traffic to the host's port 3000.
 
 ## Upgrade from 1.3.0
 
 1. Back up PostgreSQL, `branding/`, `uploads/`, and `.env` securely before changing files.
 2. Stop before running any destructive Docker commands. **Do not run `docker compose down -v`, delete the PostgreSQL volume, or change the Compose project name.**
-3. Extract the v1.3.2 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
+3. Extract the v1.3.4 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
 4. In the existing application directory, verify that `.env` contains a valid, stable `CREDENTIAL_ENCRYPTION_KEY` (64 hex characters). Keep the existing key if already configured; if the previous release did not have one, generate it once and retain it securely.
 5. Run:
 
@@ -93,7 +103,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
    curl -i http://127.0.0.1:3000/api/health
    ```
 
-   The health response should report version `1.3.2`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
+   The health response should report version `1.3.4`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
 
 The database initialization is additive and creates the new retention tables automatically. No manual SQL migration is required.
 
@@ -117,6 +127,8 @@ Validate Purelymail API administration actions with a noncritical mailbox before
 
 ## Security and operations
 
+If logo/favicon or attachment uploads fail with `EACCES`, run `./scripts/fix-permissions.sh` as root, then retry. This changes ownership only under `branding/` and `uploads/`; it does not touch PostgreSQL data.
+
 - Use HTTPS and do not expose port 3000 directly to the public internet.
 - Protect `.env` (`chmod 600`), the PostgreSQL volume, backups and branding assets.
 - HTML email is sanitized before display; remote images are blocked until the user explicitly loads them.
@@ -127,3 +139,9 @@ Validate Purelymail API administration actions with a noncritical mailbox before
 
 ## Right-click actions and automatic rules (v1.3.1)
 Right-click any message in the message list to reply, reply all, forward, archive, move, mark read/unread, star/unstar, move to Junk or Not Junk, create an automatic move rule, move to Trash, restore, or permanently delete (when in Trash). Automatic rules inspect new Inbox messages every five minutes and can match sender, subject, or recipient text; actions are move-to-folder, mark-read, or star. Rules are per mailbox and can be enabled/disabled or deleted in **Mail rules**. Rules created now do not retroactively process older mail.
+
+
+## v1.3.4 stability notes
+Run `sudo ./update.sh` from the existing installation directory. The updater creates a PostgreSQL backup and an assets backup, repairs the host bind-mount permissions, rebuilds only the Webmail service, and does not remove the PostgreSQL volume or prune the previous image. Keep the existing `.env` and `CREDENTIAL_ENCRYPTION_KEY`.
+
+Branding logo uploads accept PNG, JPG and WEBP up to 2 MB. The app logs a clear warning at startup if `/app/branding` or `/app/uploads` is not writable.
