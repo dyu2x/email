@@ -81,7 +81,7 @@ const csrf=(req,res,next)=>{
 app.use("/api",csrf);
 
 app.get("/api/health",async(req,res)=>{
-  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.4"}); }
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.4.0"}); }
   catch { res.status(503).json({ok:false}); }
 });
 app.get("/api/branding",async(req,res)=>{
@@ -355,6 +355,8 @@ app.get("/api/mail/messages",requireAuth,async(req,res)=>{
   const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page||"1",10)||1));
   const limit=Math.max(10,Math.min(100,Number.parseInt(req.query.limit||"30",10)||30));
   const search=String(req.query.search||"").trim().slice(0,200);
+  const advanced={from:String(req.query.from||"").trim().slice(0,200),to:String(req.query.to||"").trim().slice(0,200),subject:String(req.query.subject||"").trim().slice(0,200),after:String(req.query.after||""),before:String(req.query.before||""),unread:req.query.unread==="true",flagged:req.query.flagged==="true"};
+  const hasAdvanced=Object.values(advanced).some(v=>v===true||typeof v==="string"&&v.length>0);
   const result=await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{
     const lock=await c.getMailboxLock(folder);
     try {
@@ -364,13 +366,19 @@ app.get("/api/mail/messages",requireAuth,async(req,res)=>{
       let uids=[];
       const out=[];
       const fields={uid:true,envelope:true,flags:true,internalDate:true,bodyStructure:true};
-      if(search){
-        const matches=new Set();
-        for (const criterion of [{from:search},{to:search},{subject:search},{body:search}]) {
-          const found=await c.search(criterion,{uid:true});
-          found.forEach(uid=>matches.add(uid));
-        }
-        uids=[...matches].sort((a,b)=>a-b).slice(-500);
+      if(search||hasAdvanced){
+        const criteria=[];
+        if(search) criteria.push({from:search},{to:search},{subject:search},{body:search});
+        if(advanced.from) criteria.push({from:advanced.from});
+        if(advanced.to) criteria.push({to:advanced.to});
+        if(advanced.subject) criteria.push({subject:advanced.subject});
+        if(advanced.after && !Number.isNaN(Date.parse(advanced.after))) criteria.push({since:new Date(advanced.after)});
+        if(advanced.before && !Number.isNaN(Date.parse(advanced.before))) criteria.push({before:new Date(advanced.before)});
+        if(advanced.unread) criteria.push({seen:false});
+        if(advanced.flagged) criteria.push({flagged:true});
+        const sets=[];
+        for(const criterion of criteria){const found=await c.search(criterion,{uid:true});sets.push(new Set(found||[]));}
+        if(sets.length){let matches=sets[0];if(search){const searchSets=sets.slice(0,4);matches=new Set([...searchSets[0]].filter(uid=>searchSets.some(set=>set.has(uid))));}for(const set of sets.slice(search?4:0))matches=new Set([...matches].filter(uid=>set.has(uid)));uids=[...matches].sort((a,b)=>a-b).slice(-500);}
         if(uids.length) for await (const m of c.fetch(uids,fields,{uid:true})) out.push({uid:m.uid,subject:m.envelope?.subject||"(no subject)",from:m.envelope?.from?.map(a=>`${a.name||""} <${a.address||""}>`).join(", ")||"",to:m.envelope?.to?.map(a=>a.address).join(", ")||"",date:m.internalDate,seen:m.flags?.has("\\Seen")||false,flagged:m.flags?.has("\\Flagged")||false,messageId:m.envelope?.messageId||"",inReplyTo:m.envelope?.inReplyTo||""});
       } else if(total){
         const end=Math.max(1,total-(currentPage-1)*limit), begin=Math.max(1,end-limit+1);
@@ -384,7 +392,7 @@ app.get("/api/mail/messages",requireAuth,async(req,res)=>{
         const meta=new Map(tr.rows.map(x=>[String(x.trash_uid),x.trashed_at]));
         out.forEach(m=>{m.trashedAt=meta.get(String(m.uid))||null;m.expiresAt=m.trashedAt?new Date(new Date(m.trashedAt).getTime()+TRASH_RETENTION_DAYS*86400000).toISOString():null;});
       }
-      return {messages:out,total:search?uids.length:total,unseen:status.unseen||0,page:currentPage,limit,hasMore:!search && (currentPage*limit<total)};
+      return {messages:out,total:search?uids.length:total,unseen:status.unseen||0,page:currentPage,limit,hasMore:!(search||hasAdvanced) && (currentPage*limit<total)};
     } finally { lock.release(); }
   });
   res.json(result);
@@ -432,10 +440,14 @@ app.post("/api/mail/send",requireAuth,mailUpload.array("attachments",10),async(r
   if(!to||!subject) return res.status(400).json({error:"Recipient and subject are required."});
   const files=req.files||[];
   if(files.reduce((n,f)=>n+f.size,0)>25*1024*1024) return res.status(400).json({error:"Combined attachment size must be 25 MB or less."});
-  const attachments=files.map(f=>({filename:basename(f.originalname),content:f.buffer,contentType:f.mimetype}));
-  await sendMail(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),{to,cc,bcc,subject,text,html,attachments});
-  await audit(req.session.user.email,"mail.sent",String(to),{attachmentCount:attachments.length});
-  res.json({ok:true,message:"Email sent."});
+  const attachments=files.map(f=>({filename:basename(f.originalname),contentType:f.mimetype,contentBase64:f.buffer.toString("base64")}));
+  const delaySeconds=Math.max(5,Math.min(60,Number(process.env.UNDO_SEND_SECONDS||10)));
+  const sendAt=new Date(Date.now()+delaySeconds*1000);
+  const {rows}=await pool.query(`INSERT INTO scheduled_emails(email,password_enc,recipients,cc,bcc,subject,text_body,html_body,attachments,send_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,send_at`,
+    [req.session.user.email,req.session.mailPasswordEnc,String(to).slice(0,2000),String(cc||"").slice(0,2000),String(bcc||"").slice(0,2000),String(subject).slice(0,200),String(text||"").slice(0,50000),String(html||"").slice(0,50000),JSON.stringify(attachments),sendAt]);
+  await audit(req.session.user.email,"mail.undo_send.queued",String(rows[0].id),{delaySeconds,attachmentCount:attachments.length});
+  res.json({ok:true,message:`Email queued. You have ${delaySeconds} seconds to undo sending.`,undoId:rows[0].id,undoUntil:rows[0].send_at,delaySeconds});
 });
 app.get("/api/mail/message/:uid/attachment/:index",requireAuth,async(req,res)=>{
   const uid=Number(req.params.uid), index=Number(req.params.index), folder=String(req.query.folder||"INBOX");
@@ -500,7 +512,7 @@ app.delete("/api/mail/rules/:id",requireAuth,async(req,res)=>{const r=await pool
 // Scheduled messages are sent by this app worker using the encrypted mailbox credential captured at scheduling time.
 app.get("/api/mail/scheduled",requireAuth,async(req,res)=>{const {rows}=await pool.query("SELECT id,recipients,subject,send_at,status,last_error,created_at,sent_at FROM scheduled_emails WHERE email=$1 ORDER BY send_at DESC LIMIT 100",[req.session.user.email]);res.json({scheduled:rows});});
 app.post("/api/mail/scheduled",requireAuth,async(req,res)=>{const {to,cc,bcc,subject,text,html,sendAt}=req.body;const date=new Date(sendAt);if(!to||!subject||!sendAt||!Number.isFinite(date.getTime())||date.getTime()<Date.now()+60000||date.getTime()>Date.now()+90*86400000)return res.status(400).json({error:"Provide recipients, subject and a send time at least one minute and no more than 90 days ahead."});const {rows}=await pool.query(`INSERT INTO scheduled_emails(email,password_enc,recipients,cc,bcc,subject,text_body,html_body,send_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,recipients,subject,send_at,status`,[req.session.user.email,req.session.mailPasswordEnc,String(to).slice(0,2000),String(cc||"").slice(0,2000),String(bcc||"").slice(0,2000),String(subject).slice(0,200),String(text||"").slice(0,50000),String(html||"").slice(0,50000),date]);await audit(req.session.user.email,"mail.scheduled",String(rows[0].id),{sendAt:date.toISOString()});res.json({scheduled:rows[0]});});
-app.delete("/api/mail/scheduled/:id",requireAuth,async(req,res)=>{const r=await pool.query("UPDATE scheduled_emails SET status='cancelled',password_enc='' WHERE id=$1 AND email=$2 AND status='queued'",[Number(req.params.id),req.session.user.email]);if(!r.rowCount)return res.status(409).json({error:"This message is no longer queued and cannot be cancelled."});await audit(req.session.user.email,"mail.scheduled.cancelled",req.params.id);res.json({ok:true});});
+app.delete("/api/mail/scheduled/:id",requireAuth,async(req,res)=>{const r=await pool.query("UPDATE scheduled_emails SET status='cancelled',password_enc='',attachments='[]'::jsonb WHERE id=$1 AND email=$2 AND status='queued'",[Number(req.params.id),req.session.user.email]);if(!r.rowCount)return res.status(409).json({error:"This message is no longer queued and cannot be cancelled."});await audit(req.session.user.email,"mail.scheduled.cancelled",req.params.id);res.json({ok:true});});
 
 app.get("/api/admin/audit",requireAdmin,async(req,res)=>{
   const {rows}=await pool.query("SELECT actor,action,target,details,created_at FROM audit_logs ORDER BY id DESC LIMIT 200");
@@ -547,8 +559,8 @@ async function dispatchScheduledEmails(){
     try { await client.query("BEGIN"); const q=await client.query("SELECT * FROM scheduled_emails WHERE status='queued' AND send_at<=now() ORDER BY send_at FOR UPDATE SKIP LOCKED LIMIT 1"); job=q.rows[0]; if(job) await client.query("UPDATE scheduled_emails SET status='processing' WHERE id=$1",[job.id]); await client.query("COMMIT"); }
     catch(e){await client.query("ROLLBACK");throw e;} finally{client.release();}
     if(!job)return;
-    try { await sendMail(job.email,decryptCredential(job.password_enc),{to:job.recipients,cc:job.cc,bcc:job.bcc,subject:job.subject,text:job.text_body,html:job.html_body}); await pool.query("UPDATE scheduled_emails SET status='sent',sent_at=now(),password_enc='' WHERE id=$1",[job.id]); await audit(job.email,"mail.scheduled.sent",String(job.id)); }
-    catch(e){await pool.query("UPDATE scheduled_emails SET status='failed',last_error=$2,password_enc='' WHERE id=$1",[job.id,String(e.message||e).slice(0,500)]);await audit(job.email,"mail.scheduled.failed",String(job.id));}
+    try { await sendMail(job.email,decryptCredential(job.password_enc),{to:job.recipients,cc:job.cc,bcc:job.bcc,subject:job.subject,text:job.text_body,html:job.html_body,attachments:(job.attachments||[]).map(a=>({filename:a.filename,contentType:a.contentType,content:Buffer.from(a.contentBase64,"base64")}))}); await pool.query("UPDATE scheduled_emails SET status='sent',sent_at=now(),password_enc='',attachments='[]'::jsonb WHERE id=$1",[job.id]); await audit(job.email,"mail.scheduled.sent",String(job.id)); }
+    catch(e){await pool.query("UPDATE scheduled_emails SET status='failed',last_error=$2,password_enc='',attachments='[]'::jsonb WHERE id=$1",[job.id,String(e.message||e).slice(0,500)]);await audit(job.email,"mail.scheduled.failed",String(job.id));}
   } catch(e){console.error("Scheduled mail worker error:",e.message);}
 }
 setInterval(dispatchScheduledEmails,15000).unref();
@@ -652,4 +664,4 @@ for (const dir of ["/app/branding", "/app/uploads"]) {
     console.error(`Storage directory is not writable: ${dir}. Run scripts/fix-permissions.sh on the host.`, err.message);
   }
 }
-app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.4)`));
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.4.0)`));

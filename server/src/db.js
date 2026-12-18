@@ -84,12 +84,14 @@ export async function initDb() {
       subject text NOT NULL,
       text_body text NOT NULL DEFAULT '',
       html_body text NOT NULL DEFAULT '',
+      attachments jsonb NOT NULL DEFAULT '[]'::jsonb,
       send_at timestamptz NOT NULL,
       status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','sent','failed','cancelled')),
       last_error text NOT NULL DEFAULT '',
       created_at timestamptz NOT NULL DEFAULT now(),
       sent_at timestamptz
     );
+    ALTER TABLE scheduled_emails ADD COLUMN IF NOT EXISTS attachments jsonb NOT NULL DEFAULT '[]'::jsonb;
     CREATE INDEX IF NOT EXISTS scheduled_emails_due_idx ON scheduled_emails(status,send_at);
     -- Mailbox credentials are AES-256-GCM encrypted with CREDENTIAL_ENCRYPTION_KEY.
     -- They are retained only to run the requested 25-day Trash retention worker.

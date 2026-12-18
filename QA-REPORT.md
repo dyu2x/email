@@ -1,17 +1,14 @@
-# v1.3.4 QA report
+# v1.4.0 QA report
 
-## Local checks performed
-- JavaScript syntax checks for all server and browser JavaScript files.
-- Shell syntax checks for installer, updater, backup, restore, and permission scripts.
-- Release assertions for version, async error forwarding, IMAP list calls, 25-day Trash retention, encrypted credentials, upload validation, healthcheck, and updater safety.
-- ZIP archive integrity check.
+## Automated checks
+- Node.js syntax checks: run during packaging for server and browser JavaScript.
+- Shell syntax checks: run for installer, updater, and maintenance scripts.
+- Release assertions: verify version tags, retained Trash worker, encrypted credential storage, advanced search controls, Undo Send queue, and attachment persistence.
+- ZIP integrity: verify archive contents with `unzip -t`.
 
-## Deployment checks still required on the Proxmox host
-- Build and start with the existing `.env` and PostgreSQL volume.
-- Confirm `/api/health` returns HTTP 200 and Docker marks Webmail healthy.
-- Confirm `docker compose exec webmail sh -lc 'test -w /app/branding && test -w /app/uploads'`.
-- Upload a PNG no larger than 2 MB; verify the logo persists after container recreation.
-- Test message move to Trash from both the message action and context menu; restore; manual permanent delete; automatic 25-day retention.
-- Test automatic mailbox rules and review logs for unhandled rejections.
-
-No live Docker build or Purelymail IMAP/SMTP integration test was available in the build environment. Do not describe deployment-level tests as passed until run on the target host.
+## Scope and limitations
+- No live Purelymail SMTP/IMAP delivery test was performed in this build environment.
+- No live Docker deployment or PostgreSQL upgrade was run against the user's production data.
+- Undo Send cancels while the queued record remains in `queued` state; once the worker has claimed the job as `processing`, cancellation is no longer guaranteed.
+- Advanced search date and boolean filters are implemented through IMAP search criteria.
+- Snooze and follow-up reminders are deferred; this release does not claim those features.

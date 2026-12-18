@@ -8,10 +8,10 @@ node --check server/src/purelymail.js
 node --check server/public/app.js
 bash -n install.sh update.sh scripts/backup.sh scripts/restore.sh scripts/fix-permissions.sh scripts/test-release.sh
 
-grep -q '"version": "1.3.4"' server/package.json
-grep -q 'version:"1.3.4"' server/src/index.js
-grep -q 'mesina-farms-webmail:1.3.4' docker-compose.yml
-grep -q 'WEBMAIL · v1.3.4' server/public/index.html
+grep -q '"version": "1.4.0"' server/package.json
+grep -q 'version:"1.4.0"' server/src/index.js
+grep -q 'mesina-farms-webmail:1.4.0' docker-compose.yml
+grep -q 'WEBMAIL · v1.4.0' server/public/index.html
 grep -q 'TRASH_RETENTION_DAYS = 25' server/src/index.js
 grep -q 'mail_trash_items' server/src/db.js
 grep -q 'mailbox_credentials' server/src/db.js
@@ -24,6 +24,10 @@ grep -q 'data-menu-action' server/public/app.js
 grep -q 'create_move_rule' server/public/app.js
 grep -q 'applyMailboxRules' server/src/index.js
 grep -q 'mailbox_rule_state' server/src/db.js
+grep -q 'attachments jsonb' server/src/db.js
+grep -q 'undo_send.queued' server/src/index.js
+grep -q 'advancedSearchBtn' server/public/app.js
+grep -q 'showUndoSend' server/public/app.js
 grep -q 'express-async-errors' server/package.json
 grep -q 'import "express-async-errors"' server/src/index.js
 grep -q 'Storage directory is not writable' server/src/index.js
@@ -35,4 +39,4 @@ grep -q 'const boxes=await client.list()' server/src/index.js
 grep -q 'fix-permissions.sh' install.sh
 grep -q 'fix-permissions.sh' update.sh
 
-echo "Static release checks passed for Mesina Farms Webmail 1.3.4"
+echo "Static release checks passed for Mesina Farms Webmail 1.4.0"
