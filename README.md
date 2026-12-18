@@ -1,4 +1,4 @@
-# Mesina Farms Webmail 1.2.0
+# Mesina Farms Webmail 1.3.0
 
 Standalone Purelymail-powered webmail for `email.mesina.farm`. Docker Compose + PostgreSQL 16.
 
@@ -63,7 +63,7 @@ Compose an email and use **Attach files**. Maximum 10 files, 20 MB per file, and
 ./scripts/backup.sh
 ./scripts/restore.sh backups/mesina-webmail-YYYYMMDD-HHMMSS.sql.gz
 ```
-Back up both PostgreSQL and the `branding/` directory. The `uploads/` directory is retained for future application use; this release streams email attachments through the mail server and does not persist them in uploads.
+The backup script saves PostgreSQL plus `branding/` and `uploads/` as separate archives. Keep a separate secure copy of `.env`; it contains secrets. The `uploads/` directory is retained for future application use; this release streams email attachments through the mail server and does not persist them in uploads.
 
 ## Update
 Run `./update.sh` from the extracted application directory. It runs the configured backup script, rebuilds the image, and restarts the app. Keep a copy of `.env`, PostgreSQL backups, and `branding/` before updating.
@@ -96,3 +96,21 @@ Run `./update.sh` from the extracted application directory. It runs the configur
 4. Check `docker compose logs -f webmail` and `curl http://127.0.0.1:3000/api/health`.
 
 The 1.2.0 release uses the existing tables (`user_profiles`, `mail_templates`, `app_settings`, `audit_logs`, and PostgreSQL sessions); no destructive SQL or migration is needed. Do not delete the existing PostgreSQL volume.
+
+
+## Version 1.3.0 business management features
+
+### Shared company directory
+Authenticated users can search the shared directory. Manager, Administrator and Super Admin roles can add contacts. Super Admin can assign user roles and departments in Administration → Departments & roles. A user profile appears in the role editor after that mailbox has signed in at least once.
+
+### Scheduled sending
+Use the optional “Schedule send” field in the composer. The worker checks due messages every 15 seconds. Scheduled messages are text/HTML only (attachments are not retained). Mailbox credentials are encrypted with `CREDENTIAL_ENCRYPTION_KEY` until dispatch and cleared after success/failure. Changing the encryption key while messages are queued makes those messages unsendable; dispatch or cancel them before rotating the key.
+
+### Mail rules
+This release adds the per-mailbox rule data/API foundation. Rules can be defined by sender, subject or recipient and configured to mark read, star or move messages. Automatic IMAP rule execution and forwarding are not included yet; do not treat saved rules as active automation.
+
+### Department and mailbox notes
+Departments currently classify users and contacts; they do not create mailboxes or change Purelymail routing. Existing Purelymail mailbox and alias administration remains unchanged. Full delegated access to a shared mailbox and switching between multiple authenticated mailboxes are not provided in this release.
+
+### Upgrade from 1.2.0
+Back up PostgreSQL and the `branding/` and `uploads/` directories. Preserve `.env` and the existing `postgres_data` volume. Extract the new package over a separate working directory, copy your existing `.env`, then run `docker compose build --pull && docker compose up -d`. The application applies additive `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements at startup. Do not remove the database volume.

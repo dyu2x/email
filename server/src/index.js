@@ -78,7 +78,7 @@ const csrf=(req,res,next)=>{
 app.use("/api",csrf);
 
 app.get("/api/health",async(req,res)=>{
-  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.2.0"}); }
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.0"}); }
   catch { res.status(503).json({ok:false}); }
 });
 app.get("/api/branding",async(req,res)=>{
@@ -256,6 +256,45 @@ app.post("/api/profile",requireAuth,async(req,res)=>{
   Object.assign(req.session.user,{displayName,signature,theme});
   res.json({ok:true});
 });
+// Shared company directory: contacts are visible to all authenticated employees.
+const canManageDirectory = (req,res,next) => ["manager","admin","superadmin"].includes(req.session.user?.role) ? next() : res.status(403).json({error:"Manager or administrator access required."});
+app.get("/api/contacts",requireAuth,async(req,res)=>{
+  const q=String(req.query.q||"").trim().slice(0,120);
+  const {rows}=await pool.query(`SELECT c.id,c.display_name,c.email,c.company,c.phone,c.notes,c.department_id,d.name AS department
+    FROM shared_contacts c LEFT JOIN departments d ON d.id=c.department_id
+    WHERE $1='' OR c.display_name ILIKE '%'||$1||'%' OR c.email ILIKE '%'||$1||'%' OR c.company ILIKE '%'||$1||'%'
+    ORDER BY lower(c.display_name) LIMIT 300`,[q]);
+  res.json({contacts:rows});
+});
+app.post("/api/contacts",requireAuth,canManageDirectory,async(req,res)=>{
+  const displayName=String(req.body.displayName||"").trim().slice(0,120), email=String(req.body.email||"").trim().toLowerCase();
+  if(!displayName||!/^[-+.%a-z0-9_]+@[-.a-z0-9]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({error:"Enter a contact name and valid email address."});
+  const departmentId=req.body.departmentId?Number(req.body.departmentId):null;
+  const {rows}=await pool.query(`INSERT INTO shared_contacts(display_name,email,company,phone,department_id,notes,created_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,[displayName,email,String(req.body.company||"").slice(0,120),String(req.body.phone||"").slice(0,60),departmentId,String(req.body.notes||"").slice(0,1000),req.session.user.email]);
+  await audit(req.session.user.email,"contact.created",email); res.json({contact:rows[0]});
+});
+app.put("/api/contacts/:id",requireAuth,canManageDirectory,async(req,res)=>{
+  const id=Number(req.params.id), displayName=String(req.body.displayName||"").trim().slice(0,120), email=String(req.body.email||"").trim().toLowerCase();
+  if(!Number.isSafeInteger(id)||id<1||!displayName||!/^[-+.%a-z0-9_]+@[-.a-z0-9]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({error:"Enter a valid contact."});
+  const {rows}=await pool.query(`UPDATE shared_contacts SET display_name=$2,email=$3,company=$4,phone=$5,department_id=$6,notes=$7,updated_at=now() WHERE id=$1 RETURNING *`,[id,displayName,email,String(req.body.company||"").slice(0,120),String(req.body.phone||"").slice(0,60),req.body.departmentId?Number(req.body.departmentId):null,String(req.body.notes||"").slice(0,1000)]);
+  if(!rows[0]) return res.status(404).json({error:"Contact not found."}); await audit(req.session.user.email,"contact.updated",email); res.json({contact:rows[0]});
+});
+app.delete("/api/contacts/:id",requireAuth,canManageDirectory,async(req,res)=>{const id=Number(req.params.id);const r=await pool.query("DELETE FROM shared_contacts WHERE id=$1",[id]);if(!r.rowCount)return res.status(404).json({error:"Contact not found."});await audit(req.session.user.email,"contact.deleted",String(id));res.json({ok:true});});
+app.get("/api/departments",requireAuth,async(req,res)=>{const {rows}=await pool.query("SELECT id,name FROM departments ORDER BY name");res.json({departments:rows});});
+app.post("/api/admin/departments",requireAdmin,async(req,res)=>{const name=String(req.body.name||"").trim().slice(0,80);if(!name)return res.status(400).json({error:"Department name is required."});const {rows}=await pool.query("INSERT INTO departments(name) VALUES($1) ON CONFLICT(name) DO UPDATE SET name=EXCLUDED.name RETURNING id,name",[name]);await audit(req.session.user.email,"department.created",name);res.json({department:rows[0]});});
+app.delete("/api/admin/departments/:id",requireAdmin,async(req,res)=>{const id=Number(req.params.id);const r=await pool.query("DELETE FROM departments WHERE id=$1",[id]);if(!r.rowCount)return res.status(404).json({error:"Department not found."});await audit(req.session.user.email,"department.deleted",String(id));res.json({ok:true});});
+app.get("/api/admin/profiles",requireAdmin,async(req,res)=>{const {rows}=await pool.query("SELECT email,display_name,role,department_id FROM user_profiles ORDER BY email");res.json({users:rows});});
+app.put("/api/admin/profiles/:email",requireSuper,async(req,res)=>{const email=decodeURIComponent(req.params.email).toLowerCase(),role=String(req.body.role||"user"),departmentId=req.body.departmentId?Number(req.body.departmentId):null;if(!["user","manager","admin","superadmin"].includes(role))return res.status(400).json({error:"Invalid role."});if(email===req.session.user.email&&role!=="superadmin")return res.status(400).json({error:"You cannot remove your own Super Admin role."});const {rows}=await pool.query("UPDATE user_profiles SET role=$2,department_id=$3,updated_at=now() WHERE email=$1 RETURNING email,role,department_id",[email,role,departmentId]);if(!rows[0])return res.status(404).json({error:"User profile not found. The user must sign in at least once."});await audit(req.session.user.email,"user.permissions.updated",email,{role,departmentId});res.json({user:rows[0]});});
+// Per-mailbox rules. Rules act only on messages returned in the INBOX listing; they do not forward mail.
+app.get("/api/mail/rules",requireAuth,async(req,res)=>{const {rows}=await pool.query("SELECT id,name,match_field,match_value,action,action_value,enabled,priority FROM mailbox_rules WHERE email=$1 ORDER BY priority,id",[req.session.user.email]);res.json({rules:rows});});
+app.post("/api/mail/rules",requireAuth,async(req,res)=>{const name=String(req.body.name||"").trim().slice(0,80),field=String(req.body.matchField||""),value=String(req.body.matchValue||"").trim().slice(0,200),action=String(req.body.action||""),actionValue=String(req.body.actionValue||"").trim().slice(0,160);if(!name||!value||!['from','subject','to'].includes(field)||!['mark_read','star','move'].includes(action)||(action==='move'&&!actionValue))return res.status(400).json({error:"Complete the rule name, match condition and action."});const {rows}=await pool.query("INSERT INTO mailbox_rules(email,name,match_field,match_value,action,action_value) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",[req.session.user.email,name,field,value,action,actionValue]);await audit(req.session.user.email,"mail.rule.created",name);res.json({rule:rows[0]});});
+app.delete("/api/mail/rules/:id",requireAuth,async(req,res)=>{const r=await pool.query("DELETE FROM mailbox_rules WHERE id=$1 AND email=$2",[Number(req.params.id),req.session.user.email]);if(!r.rowCount)return res.status(404).json({error:"Rule not found."});await audit(req.session.user.email,"mail.rule.deleted",req.params.id);res.json({ok:true});});
+// Scheduled messages are sent by this app worker using the encrypted mailbox credential captured at scheduling time.
+app.get("/api/mail/scheduled",requireAuth,async(req,res)=>{const {rows}=await pool.query("SELECT id,recipients,subject,send_at,status,last_error,created_at,sent_at FROM scheduled_emails WHERE email=$1 ORDER BY send_at DESC LIMIT 100",[req.session.user.email]);res.json({scheduled:rows});});
+app.post("/api/mail/scheduled",requireAuth,async(req,res)=>{const {to,cc,bcc,subject,text,html,sendAt}=req.body;const date=new Date(sendAt);if(!to||!subject||!sendAt||!Number.isFinite(date.getTime())||date.getTime()<Date.now()+60000||date.getTime()>Date.now()+90*86400000)return res.status(400).json({error:"Provide recipients, subject and a send time at least one minute and no more than 90 days ahead."});const {rows}=await pool.query(`INSERT INTO scheduled_emails(email,password_enc,recipients,cc,bcc,subject,text_body,html_body,send_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,recipients,subject,send_at,status`,[req.session.user.email,req.session.mailPasswordEnc,String(to).slice(0,2000),String(cc||"").slice(0,2000),String(bcc||"").slice(0,2000),String(subject).slice(0,200),String(text||"").slice(0,50000),String(html||"").slice(0,50000),date]);await audit(req.session.user.email,"mail.scheduled",String(rows[0].id),{sendAt:date.toISOString()});res.json({scheduled:rows[0]});});
+app.delete("/api/mail/scheduled/:id",requireAuth,async(req,res)=>{const r=await pool.query("UPDATE scheduled_emails SET status='cancelled',password_enc='' WHERE id=$1 AND email=$2 AND status='queued'",[Number(req.params.id),req.session.user.email]);if(!r.rowCount)return res.status(409).json({error:"This message is no longer queued and cannot be cancelled."});await audit(req.session.user.email,"mail.scheduled.cancelled",req.params.id);res.json({ok:true});});
+
 app.get("/api/admin/audit",requireAdmin,async(req,res)=>{
   const {rows}=await pool.query("SELECT actor,action,target,details,created_at FROM audit_logs ORDER BY id DESC LIMIT 200");
   res.json({logs:rows});
@@ -294,4 +333,16 @@ app.use((err,req,res,next)=>{
   res.status(500).json({error:msg});
 });
 await initDb();
-app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port}`));
+async function dispatchScheduledEmails(){
+  let job;
+  try {
+    const client=await pool.connect();
+    try { await client.query("BEGIN"); const q=await client.query("SELECT * FROM scheduled_emails WHERE status='queued' AND send_at<=now() ORDER BY send_at FOR UPDATE SKIP LOCKED LIMIT 1"); job=q.rows[0]; if(job) await client.query("UPDATE scheduled_emails SET status='processing' WHERE id=$1",[job.id]); await client.query("COMMIT"); }
+    catch(e){await client.query("ROLLBACK");throw e;} finally{client.release();}
+    if(!job)return;
+    try { await sendMail(job.email,decryptCredential(job.password_enc),{to:job.recipients,cc:job.cc,bcc:job.bcc,subject:job.subject,text:job.text_body,html:job.html_body}); await pool.query("UPDATE scheduled_emails SET status='sent',sent_at=now(),password_enc='' WHERE id=$1",[job.id]); await audit(job.email,"mail.scheduled.sent",String(job.id)); }
+    catch(e){await pool.query("UPDATE scheduled_emails SET status='failed',last_error=$2,password_enc='' WHERE id=$1",[job.id,String(e.message||e).slice(0,500)]);await audit(job.email,"mail.scheduled.failed",String(job.id));}
+  } catch(e){console.error("Scheduled mail worker error:",e.message);}
+}
+setInterval(dispatchScheduledEmails,15000).unref();
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.0)`));

@@ -33,6 +33,58 @@ export async function initDb() {
       created_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE(email,name)
     );
+    CREATE TABLE IF NOT EXISTS departments (
+      id bigserial PRIMARY KEY,
+      name text NOT NULL UNIQUE,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS department_id bigint REFERENCES departments(id) ON DELETE SET NULL;
+    ALTER TABLE user_profiles DROP CONSTRAINT IF EXISTS user_profiles_role_check;
+    ALTER TABLE user_profiles ADD CONSTRAINT user_profiles_role_check CHECK (role IN ('user','manager','admin','superadmin'));
+    CREATE TABLE IF NOT EXISTS shared_contacts (
+      id bigserial PRIMARY KEY,
+      display_name text NOT NULL,
+      email text NOT NULL,
+      company text NOT NULL DEFAULT '',
+      phone text NOT NULL DEFAULT '',
+      department_id bigint REFERENCES departments(id) ON DELETE SET NULL,
+      notes text NOT NULL DEFAULT '',
+      created_by text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE(email)
+    );
+    CREATE INDEX IF NOT EXISTS shared_contacts_name_idx ON shared_contacts(lower(display_name));
+    CREATE TABLE IF NOT EXISTS mailbox_rules (
+      id bigserial PRIMARY KEY,
+      email text NOT NULL,
+      name text NOT NULL,
+      match_field text NOT NULL CHECK(match_field IN ('from','subject','to')),
+      match_value text NOT NULL,
+      action text NOT NULL CHECK(action IN ('mark_read','star','move')),
+      action_value text NOT NULL DEFAULT '',
+      enabled boolean NOT NULL DEFAULT true,
+      priority integer NOT NULL DEFAULT 100,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS mailbox_rules_email_idx ON mailbox_rules(email,enabled,priority);
+    CREATE TABLE IF NOT EXISTS scheduled_emails (
+      id bigserial PRIMARY KEY,
+      email text NOT NULL,
+      password_enc text NOT NULL,
+      recipients text NOT NULL,
+      cc text NOT NULL DEFAULT '',
+      bcc text NOT NULL DEFAULT '',
+      subject text NOT NULL,
+      text_body text NOT NULL DEFAULT '',
+      html_body text NOT NULL DEFAULT '',
+      send_at timestamptz NOT NULL,
+      status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','sent','failed','cancelled')),
+      last_error text NOT NULL DEFAULT '',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      sent_at timestamptz
+    );
+    CREATE INDEX IF NOT EXISTS scheduled_emails_due_idx ON scheduled_emails(status,send_at);
   `);
   const admin = (process.env.BOOTSTRAP_ADMIN_EMAIL || "").trim().toLowerCase();
   if (admin) {
