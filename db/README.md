@@ -1,0 +1,1 @@
+Database tables are initialized automatically by server/src/db.js on first boot. No migration of existing webmail data is performed.

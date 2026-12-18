@@ -1,0 +1,41 @@
+services:
+  webmail:
+    build: ./server
+    image: mesina-farms-webmail:1.2.0
+    container_name: mesina-webmail
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    volumes:
+      - ./branding:/app/branding
+      - ./uploads:/app/uploads
+    networks: [webmail]
+  db:
+    image: postgres:16-alpine
+    container_name: mesina-webmail-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [webmail]
+networks:
+  webmail:
+    driver: bridge
+volumes:
+  postgres_data:

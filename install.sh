@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if ! command -v docker >/dev/null 2>&1; then echo "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/ubuntu"; exit 1; fi
+if ! docker compose version >/dev/null 2>&1; then echo "Docker Compose plugin is required."; exit 1; fi
+if [[ ! -f .env ]]; then cp .env.example .env; echo "Created .env. Edit it and set API token, admin email and secrets, then run ./install.sh again."; exit 0; fi
+grep -q 'REPLACE_WITH' .env && { echo "Replace all REPLACE_WITH values in .env first."; exit 1; } || true
+chmod 600 .env
+mkdir -p branding uploads backups
+docker compose build --pull
+docker compose up -d
+echo "Started Mesina Farms Webmail. Check: docker compose logs -f webmail"

@@ -1,0 +1,297 @@
+import "dotenv/config";
+import express from "express";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import morgan from "morgan";
+import multer from "multer";
+import bcrypt from "bcryptjs";
+import path from "node:path";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { basename } from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { pool, initDb, audit } from "./db.js";
+import { pm, listUsers, listRoutes, emailParts } from "./purelymail.js";
+import { verifyMailbox, withImap, sendMail, parseMessage, getMessageAttachment } from "./mail.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const credentialKeyHex = process.env.CREDENTIAL_ENCRYPTION_KEY || "";
+if (!/^[a-f0-9]{64}$/i.test(credentialKeyHex)) {
+  throw new Error("CREDENTIAL_ENCRYPTION_KEY must be a 64-character hex key. Generate with: openssl rand -hex 32");
+}
+const credentialKey = Buffer.from(credentialKeyHex, "hex");
+function encryptCredential(value) {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", credentialKey, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+}
+function decryptCredential(value) {
+  const raw = Buffer.from(value, "base64"), iv = raw.subarray(0,12), tag = raw.subarray(12,28), body = raw.subarray(28);
+  const decipher = createDecipheriv("aes-256-gcm", credentialKey, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+}
+const PgSession = connectPgSimple(session);
+const port = Number(process.env.PORT || 3000);
+app.set("trust proxy", Number(process.env.TRUST_PROXY || 1));
+app.use(helmet({contentSecurityPolicy:{directives:{
+  defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"],
+  imgSrc:["'self'","data:","https:","http:"], connectSrc:["'self'"], objectSrc:["'none'"],
+  frameAncestors:["'none'"], upgradeInsecureRequests: process.env.NODE_ENV==="production" ? [] : null
+}}}));
+app.use(express.json({limit:"1mb"}));
+app.use(express.urlencoded({extended:false,limit:"1mb"}));
+app.use(morgan("combined"));
+app.use(session({
+  store:new PgSession({pool,tableName:"session",createTableIfMissing:true}),
+  secret:process.env.SESSION_SECRET || "CHANGE-ME-BEFORE-DEPLOYMENT",
+  resave:false,saveUninitialized:false,
+  cookie:{httpOnly:true,sameSite:"strict",secure:process.env.SESSION_SECURE!=="false",maxAge:Number(process.env.SESSION_MAX_AGE_HOURS||12)*3600000}
+}));
+app.use(express.static(path.join(__dirname,"../public")));
+app.use("/branding",express.static("/app/branding"));
+
+const logoUpload = multer({
+  storage:multer.memoryStorage(), limits:{fileSize:5*1024*1024},
+  fileFilter:(req,file,cb)=>{
+    const ext=path.extname(file.originalname||"").toLowerCase();
+    const allowed=[".png",".jpg",".jpeg",".webp"];
+    cb(null,allowed.includes(ext) && ["image/png","image/jpeg","image/jpg","image/webp","application/octet-stream",""].includes(file.mimetype));
+  }
+});
+const mailUpload = multer({
+  storage:multer.memoryStorage(),
+  limits:{fileSize:20*1024*1024,files:10}
+});
+const loginLimiter = rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false});
+const requireAuth=(req,res,next)=>req.session.user?next():res.status(401).json({error:"Please sign in again."});
+const requireAdmin=(req,res,next)=>req.session.user && ["admin","superadmin"].includes(req.session.user.role)?next():res.status(403).json({error:"Administrator access required."});
+const requireSuper=(req,res,next)=>req.session.user?.role==="superadmin"?next():res.status(403).json({error:"Super Admin access required."});
+const csrf=(req,res,next)=>{
+  const origin=req.get("origin");
+  if(origin && process.env.APP_URL && new URL(origin).host!==new URL(process.env.APP_URL).host) return res.status(403).json({error:"Origin check failed."});
+  next();
+};
+app.use("/api",csrf);
+
+app.get("/api/health",async(req,res)=>{
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.2.0"}); }
+  catch { res.status(503).json({ok:false}); }
+});
+app.get("/api/branding",async(req,res)=>{
+  const rows=await pool.query("SELECT key,value FROM app_settings");
+  const s=Object.fromEntries(rows.rows.map(x=>[x.key,x.value]));
+  res.json({name:s.brand_name||process.env.BRAND_NAME||"Mesina Farms Webmail",primary:/^#[0-9a-f]{6}$/i.test(s.brand_primary||"")?s.brand_primary:(process.env.BRAND_PRIMARY||"#146c5b"),accent:/^#[0-9a-f]{6}$/i.test(s.brand_accent||"")?s.brand_accent:(process.env.BRAND_ACCENT||"#e3a62f"),logo:s.brand_logo||""});
+});
+app.post("/api/login",loginLimiter,async(req,res)=>{
+  const email=String(req.body.email||"").trim().toLowerCase(), password=String(req.body.password||"");
+  if(!email || !password || !email.includes("@")) return res.status(400).json({error:"Email and password are required."});
+  const valid=await verifyMailbox(email,password);
+  if(!valid) return res.status(401).json({error:"Email or password is incorrect, or Purelymail IMAP is unreachable."});
+  const {rows}=await pool.query("SELECT role,display_name,theme,signature FROM user_profiles WHERE email=$1",[email]);
+  const role=rows[0]?.role || (email===(process.env.BOOTSTRAP_ADMIN_EMAIL||"").trim().toLowerCase()?"superadmin":"user");
+  await new Promise((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
+  req.session.user={email,role,displayName:rows[0]?.display_name||email.split("@")[0],theme:rows[0]?.theme||"light",signature:rows[0]?.signature||""};
+  req.session.mailPasswordEnc=encryptCredential(password);
+  res.json({user:req.session.user});
+});
+app.post("/api/logout",requireAuth,(req,res)=>req.session.destroy(()=>res.json({ok:true})));
+app.get("/api/me",requireAuth,(req,res)=>res.json({user:req.session.user}));
+
+app.post("/api/password/change",requireAuth,async(req,res)=>{
+  const {currentPassword,newPassword,confirmPassword}=req.body;
+  if(!currentPassword || !newPassword || newPassword!==confirmPassword) return res.status(400).json({error:"Complete all password fields and make sure they match."});
+  if(newPassword.length<14 || !/^[\x21-\x7E]+$/.test(newPassword)) return res.status(400).json({error:"Use at least 14 printable ASCII characters. Spaces are not accepted."});
+  const email=req.session.user.email;
+  if(!(await verifyMailbox(email,currentPassword))) return res.status(401).json({error:"Current mailbox password is incorrect."});
+  await pm("modifyUser",{userName:email,newPassword});
+  await audit(email,"mailbox.password.changed",email);
+  req.session.destroy(()=>{});
+  res.json({ok:true,message:"Mailbox password updated in Purelymail. Sign in again with your new password."});
+});
+app.post("/api/admin/password-reset",requireAdmin,async(req,res)=>{
+  const email=String(req.body.email||"").trim().toLowerCase(), password=String(req.body.newPassword||"");
+  if(!email.includes("@")||password.length<14||!/^[\x21-\x7E]+$/.test(password)) return res.status(400).json({error:"Provide a valid mailbox and a password of at least 14 ASCII characters."});
+  await pm("modifyUser",{userName:email,newPassword:password});
+  await audit(req.session.user.email,"mailbox.password.admin_reset",email);
+  res.json({ok:true,message:"Mailbox password reset in Purelymail."});
+});
+app.get("/api/admin/users",requireAdmin,async(req,res)=>{
+  const users=await listUsers(); res.json({users});
+});
+app.post("/api/admin/users",requireAdmin,async(req,res)=>{
+  const email=String(req.body.email||"").trim().toLowerCase(), password=String(req.body.password||"");
+  const {local,domain}=emailParts(email);
+  if(password.length<14 || !/^[\x21-\x7E]+$/.test(password)) return res.status(400).json({error:"Mailbox password must be at least 14 printable ASCII characters."});
+  await pm("createUser",{userName:local,domainName:domain,password,enablePasswordReset:true,enableSearchIndexing:true,sendWelcomeEmail:false});
+  await pool.query("INSERT INTO user_profiles(email,display_name,role) VALUES($1,$2,'user') ON CONFLICT(email) DO NOTHING",[email,req.body.displayName||local]);
+  await audit(req.session.user.email,"mailbox.created",email);
+  res.json({ok:true,message:"Mailbox created in Purelymail.",email});
+});
+app.delete("/api/admin/users/:email",requireAdmin,async(req,res)=>{
+  const email=decodeURIComponent(req.params.email).toLowerCase();
+  if(email===req.session.user.email) return res.status(400).json({error:"You cannot delete the mailbox currently used for this administrator session."});
+  if(String(req.body.confirmEmail||"").toLowerCase()!==email) return res.status(400).json({error:"Type the full mailbox address to confirm deletion."});
+  await pm("deleteUser",{userName:email});
+  await pool.query("DELETE FROM user_profiles WHERE email=$1",[email]);
+  await audit(req.session.user.email,"mailbox.deleted",email,{confirmation:email});
+  res.json({ok:true,message:"Mailbox permanently deleted in Purelymail."});
+});
+app.get("/api/admin/aliases",requireAdmin,async(req,res)=>res.json({aliases:await listRoutes()}));
+app.post("/api/admin/aliases",requireAdmin,async(req,res)=>{
+  const domain=String(req.body.domain||"").toLowerCase(), alias=String(req.body.alias||"").toLowerCase(), targets=String(req.body.targets||"").split(",").map(x=>x.trim()).filter(Boolean);
+  if(!domain || !/^[a-z0-9.-]+$/.test(domain)||!alias||! /^[a-z0-9._+-]+$/.test(alias)||!targets.length||targets.some(x=>!x.includes("@"))) return res.status(400).json({error:"Enter a valid domain, alias local-part and one or more destination email addresses."});
+  await pm("createRoutingRule",{domainName:domain,prefix:false,matchUser:alias,targetAddresses:targets});
+  await audit(req.session.user.email,"alias.created",`${alias}@${domain}`,{targets});
+  res.json({ok:true,message:"Alias routing rule created in Purelymail."});
+});
+app.delete("/api/admin/aliases",requireAdmin,async(req,res)=>{
+  const {domain,alias}=req.body;
+  if(!domain||!alias) return res.status(400).json({error:"Alias and domain are required."});
+  await pm("deleteRoutingRule",{domainName:domain,prefix:false,matchUser:alias});
+  await audit(req.session.user.email,"alias.deleted",`${alias}@${domain}`);
+  res.json({ok:true,message:"Alias routing rule deleted."});
+});
+
+app.get("/api/mail/folders",requireAuth,async(req,res)=>{
+  const folders=await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{
+    const out=[]; for await (const box of c.list()) out.push({path:box.path,name:box.name,delimiter:box.delimiter,specialUse:box.specialUse||null}); return out;
+  }); res.json({folders});
+});
+app.get("/api/mail/messages",requireAuth,async(req,res)=>{
+  const folder=String(req.query.folder||"INBOX");
+  const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page||"1",10)||1));
+  const limit=Math.max(10,Math.min(100,Number.parseInt(req.query.limit||"30",10)||30));
+  const search=String(req.query.search||"").trim().slice(0,200);
+  const result=await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{
+    const lock=await c.getMailboxLock(folder);
+    try {
+      const status=await c.status(folder,{messages:true,unseen:true});
+      const total=status.messages||0;
+      const currentPage=search?page:Math.min(page,Math.max(1,Math.ceil(total/limit)));
+      let uids=[];
+      const out=[];
+      const fields={uid:true,envelope:true,flags:true,internalDate:true,bodyStructure:true};
+      if(search){
+        const matches=new Set();
+        for (const criterion of [{from:search},{to:search},{subject:search},{body:search}]) {
+          const found=await c.search(criterion,{uid:true});
+          found.forEach(uid=>matches.add(uid));
+        }
+        uids=[...matches].sort((a,b)=>a-b).slice(-500);
+        if(uids.length) for await (const m of c.fetch(uids,fields,{uid:true})) out.push({uid:m.uid,subject:m.envelope?.subject||"(no subject)",from:m.envelope?.from?.map(a=>`${a.name||""} <${a.address||""}>`).join(", ")||"",to:m.envelope?.to?.map(a=>a.address).join(", ")||"",date:m.internalDate,seen:m.flags?.has("\\Seen")||false,flagged:m.flags?.has("\\Flagged")||false,messageId:m.envelope?.messageId||"",inReplyTo:m.envelope?.inReplyTo||""});
+      } else if(total){
+        const end=Math.max(1,total-(currentPage-1)*limit), begin=Math.max(1,end-limit+1);
+        if(end>=begin) for await (const m of c.fetch(`${begin}:${end}`,fields)) out.push({uid:m.uid,subject:m.envelope?.subject||"(no subject)",from:m.envelope?.from?.map(a=>`${a.name||""} <${a.address||""}>`).join(", ")||"",to:m.envelope?.to?.map(a=>a.address).join(", ")||"",date:m.internalDate,seen:m.flags?.has("\\Seen")||false,flagged:m.flags?.has("\\Flagged")||false,messageId:m.envelope?.messageId||"",inReplyTo:m.envelope?.inReplyTo||""});
+      }
+      out.sort((a,b)=>new Date(b.date)-new Date(a.date));
+      return {messages:out,total:search?uids.length:total,unseen:status.unseen||0,page:currentPage,limit,hasMore:!search && (currentPage*limit<total)};
+    } finally { lock.release(); }
+  });
+  res.json(result);
+});
+app.post("/api/mail/folders",requireAuth,async(req,res)=>{
+  const name=String(req.body.name||"").trim();
+  if(!name||name.length>80||/[\r\n]/.test(name)) return res.status(400).json({error:"Enter a valid folder name (1–80 characters)."});
+  await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),c=>c.mailboxCreate(name));
+  await audit(req.session.user.email,"mail.folder.created",name); res.json({ok:true,message:"Folder created."});
+});
+app.delete("/api/mail/folders",requireAuth,async(req,res)=>{
+  const name=String(req.body.name||"");
+  if(!name||["INBOX","Sent","Drafts","Trash","Junk"].includes(name)) return res.status(400).json({error:"This system folder cannot be removed."});
+  await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),c=>c.mailboxDelete(name));
+  await audit(req.session.user.email,"mail.folder.deleted",name); res.json({ok:true,message:"Folder deleted."});
+});
+app.get("/api/mail/templates",requireAuth,async(req,res)=>{
+  const {rows}=await pool.query("SELECT id,name,subject,body FROM mail_templates WHERE email=$1 ORDER BY name",[req.session.user.email]); res.json({templates:rows});
+});
+app.post("/api/mail/templates",requireAuth,async(req,res)=>{
+  const name=String(req.body.name||"").trim().slice(0,80), subject=String(req.body.subject||"").slice(0,200), body=String(req.body.body||"").slice(0,20000);
+  if(!name||!body) return res.status(400).json({error:"Template name and message are required."});
+  const {rows}=await pool.query("INSERT INTO mail_templates(email,name,subject,body) VALUES($1,$2,$3,$4) RETURNING id,name,subject,body",[req.session.user.email,name,subject,body]); await audit(req.session.user.email,"mail.template.created",name); res.json({template:rows[0]});
+});
+app.delete("/api/mail/templates/:id",requireAuth,async(req,res)=>{await pool.query("DELETE FROM mail_templates WHERE email=$1 AND id=$2",[req.session.user.email,req.params.id]);res.json({ok:true});});
+app.get("/api/mail/message/:uid",requireAuth,async(req,res)=>{
+  const folder=String(req.query.folder||"INBOX"), uid=Number(req.params.uid);
+  const message=await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{
+    const lock=await c.getMailboxLock(folder);
+    try {
+      const m=await c.fetchOne(uid,{uid:true,envelope:true,source:true,flags:true},{uid:true});
+      if(!m) throw new Error("Message not found.");
+      const parsed=await parseMessage(m.source);
+      return {uid,subject:m.envelope?.subject||"",from:m.envelope?.from?.map(a=>a.address).join(",")||"",to:m.envelope?.to?.map(a=>a.address).join(",")||"",date:m.envelope?.date,text:parsed.text,html:parsed.html,attachments:parsed.attachments,messageId:m.envelope?.messageId||"",inReplyTo:m.envelope?.inReplyTo||""};
+    } finally {lock.release();}
+  });
+  res.json({message});
+});
+app.post("/api/mail/send",requireAuth,mailUpload.array("attachments",10),async(req,res)=>{
+  const {to,cc,bcc,subject,text,html}=req.body;
+  if(!to||!subject) return res.status(400).json({error:"Recipient and subject are required."});
+  const files=req.files||[];
+  if(files.reduce((n,f)=>n+f.size,0)>25*1024*1024) return res.status(400).json({error:"Combined attachment size must be 25 MB or less."});
+  const attachments=files.map(f=>({filename:basename(f.originalname),content:f.buffer,contentType:f.mimetype}));
+  await sendMail(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),{to,cc,bcc,subject,text,html,attachments});
+  await audit(req.session.user.email,"mail.sent",String(to),{attachmentCount:attachments.length});
+  res.json({ok:true,message:"Email sent."});
+});
+app.get("/api/mail/message/:uid/attachment/:index",requireAuth,async(req,res)=>{
+  const uid=Number(req.params.uid), index=Number(req.params.index), folder=String(req.query.folder||"INBOX");
+  if(!Number.isSafeInteger(uid)||uid<1||!Number.isInteger(index)||index<0) return res.status(400).json({error:"Invalid attachment reference."});
+  const a=await getMessageAttachment(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),folder,uid,index);
+  const safe=a.filename.replace(/[\\r\\n"]/g,"_");
+  res.setHeader("Content-Type",a.contentType);
+  const previewable=["image/png","image/jpeg","image/gif","image/webp","application/pdf"].includes(a.contentType);
+  res.setHeader("Content-Disposition",`${previewable?"inline":"attachment"}; filename="${safe}"`);
+  res.setHeader("X-Content-Type-Options","nosniff");
+  res.send(a.content);
+});
+app.post("/api/profile",requireAuth,async(req,res)=>{
+  const {displayName,signature,theme}=req.body;
+  await pool.query(`INSERT INTO user_profiles(email,display_name,signature,theme) VALUES($1,$2,$3,$4)
+    ON CONFLICT(email) DO UPDATE SET display_name=$2,signature=$3,theme=$4,updated_at=now()`,
+    [req.session.user.email,String(displayName||"").slice(0,120),String(signature||"").slice(0,5000),theme==="dark"?"dark":"light"]);
+  Object.assign(req.session.user,{displayName,signature,theme});
+  res.json({ok:true});
+});
+app.get("/api/admin/audit",requireAdmin,async(req,res)=>{
+  const {rows}=await pool.query("SELECT actor,action,target,details,created_at FROM audit_logs ORDER BY id DESC LIMIT 200");
+  res.json({logs:rows});
+});
+app.put("/api/admin/branding",requireSuper,async(req,res)=>{
+  const primary=String(req.body.primary||"#146c5b"), accent=String(req.body.accent||"#e3a62f");
+  if(!/^#[0-9a-f]{6}$/i.test(primary)||!/^#[0-9a-f]{6}$/i.test(accent)) return res.status(400).json({error:"Colors must use six-digit HEX values, such as #176b57."});
+  const vals={brand_name:String(req.body.name||"Mesina Farms Webmail").slice(0,80),brand_primary:primary,brand_accent:accent};
+  for(const [key,value] of Object.entries(vals)) await pool.query("INSERT INTO app_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=$2",[key,value]);
+  await audit(req.session.user.email,"branding.updated","global",vals);
+  res.json({ok:true});
+});
+app.post("/api/admin/branding/logo",requireSuper,logoUpload.single("logo"),async(req,res)=>{
+  if(!req.file) return res.status(400).json({error:"Choose a PNG, JPG or WEBP image (maximum 5 MB)."});
+  const b=req.file.buffer;
+  let ext=null;
+  if(b.length>8 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ext="png";
+  else if(b[0]===0xff && b[1]===0xd8 && b[2]===0xff) ext="jpg";
+  else if(b.toString("ascii",0,4)==="RIFF" && b.toString("ascii",8,12)==="WEBP") ext="webp";
+  if(!ext) return res.status(400).json({error:"The selected file is not a valid PNG, JPG or WEBP image."});
+  const filename=`brand-${randomBytes(12).toString("hex")}.${ext}`;
+  await fs.promises.writeFile(`/app/branding/${filename}`,b,{flag:"wx"});
+  const logo=`/branding/${filename}`;
+  await pool.query("INSERT INTO app_settings(key,value) VALUES('brand_logo',$1) ON CONFLICT(key) DO UPDATE SET value=$1",[logo]);
+  await audit(req.session.user.email,"branding.logo.updated","global",{filename});
+  res.json({ok:true,logo});
+});
+
+app.use((err,req,res,next)=>{
+  console.error(err);
+  if(err instanceof multer.MulterError){
+    const message=err.code==="LIMIT_FILE_SIZE"?"File exceeds the upload size limit.":"Upload limit reached; reduce the number or size of files.";
+    return res.status(400).json({error:message});
+  }
+  const msg=process.env.NODE_ENV==="production"?"The request could not be completed. Check server logs.":err.message;
+  res.status(500).json({error:msg});
+});
+await initDb();
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port}`));
