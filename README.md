@@ -1,8 +1,12 @@
-# Mesina Farms Webmail 1.3.1
+# Mesina Farms Webmail 1.3.2
 
 Business webmail for `email.mesina.farm`, using Purelymail IMAP/SMTP, Node.js 22, Docker Compose and PostgreSQL 16.
 
-## Release 1.3.1 — Trash management and 25-day retention
+## Release 1.3.2 — IMAP Trash hotfix (includes v1.3.1 features)
+
+- Corrected all five folder-listing calls to use `await client.list()` / `await c.list()` as required by ImapFlow.
+- Fixed a separate undefined `record` variable in the Trash restore handler.
+- Kept the source mailbox lock active through the IMAP move command.
 
 - Delete moves messages to the mailbox's IMAP Trash folder; it does not immediately delete them.
 - Restore returns a tracked message to its original folder.
@@ -45,8 +49,8 @@ Not included in this release: delegated shared mailbox access, switching between
 2. Extract the ZIP and enter the release directory:
 
    ```bash
-   unzip mesina-farms-webmail-v1.3.1-fresh-install.zip
-   cd mesina-farms-webmail-v1.3.1
+   unzip mesina-farms-webmail-v1.3.2-fresh-install.zip
+   cd mesina-farms-webmail-v1.3.2
    cp .env.example .env
    ```
 3. Generate secrets:
@@ -71,7 +75,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
 
 1. Back up PostgreSQL, `branding/`, `uploads/`, and `.env` securely before changing files.
 2. Stop before running any destructive Docker commands. **Do not run `docker compose down -v`, delete the PostgreSQL volume, or change the Compose project name.**
-3. Extract the v1.3.1 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
+3. Extract the v1.3.2 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
 4. In the existing application directory, verify that `.env` contains a valid, stable `CREDENTIAL_ENCRYPTION_KEY` (64 hex characters). Keep the existing key if already configured; if the previous release did not have one, generate it once and retain it securely.
 5. Run:
 
@@ -89,7 +93,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
    curl -i http://127.0.0.1:3000/api/health
    ```
 
-   The health response should report version `1.3.1`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
+   The health response should report version `1.3.2`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
 
 The database initialization is additive and creates the new retention tables automatically. No manual SQL migration is required.
 

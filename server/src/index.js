@@ -78,7 +78,7 @@ const csrf=(req,res,next)=>{
 app.use("/api",csrf);
 
 app.get("/api/health",async(req,res)=>{
-  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.1"}); }
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.3.2"}); }
   catch { res.status(503).json({ok:false}); }
 });
 app.get("/api/branding",async(req,res)=>{
@@ -171,11 +171,11 @@ app.delete("/api/admin/aliases",requireAdmin,async(req,res)=>{
 // Trash management. Deleted messages are moved to the mailbox's IMAP Trash folder.
 const TRASH_RETENTION_DAYS = 25;
 async function findTrashFolder(client) {
-  const boxes=[]; for await (const box of client.list()) boxes.push(box);
+  const boxes=await client.list();
   let trash=boxes.find(b=>String(b.specialUse||"").toLowerCase()==="\\trash") || boxes.find(b=>/^(trash|deleted items)$/i.test(b.name||b.path));
   if(!trash) {
     await client.mailboxCreate("Trash");
-    for await (const box of client.list()) if(/^(trash|deleted items)$/i.test(box.name||box.path)) { trash=box; break; }
+    const refreshed=await client.list(); trash=refreshed.find(box=>/^(trash|deleted items)$/i.test(box.name||box.path));
   }
   if(!trash) throw new Error("Could not locate or create the mailbox Trash folder.");
   return trash.path;
@@ -202,11 +202,13 @@ app.post("/api/mail/messages/:uid/trash",requireAuth,async(req,res)=>{
   if(sourceFolder.toLowerCase()==="trash") return res.status(400).json({error:"This message is already in Trash."});
   const result=await withImap(email,password,async c=>{
     const sourceLock=await c.getMailboxLock(sourceFolder);
-    let message;
-    try { message=await c.fetchOne(uid,{uid:true,envelope:true,internalDate:true,size:true},{uid:true}); if(!message) throw new Error("Message not found; refresh the mailbox and try again."); }
-    finally { sourceLock.release(); }
-    const trashPath=await findTrashFolder(c);
-    const moved=await c.messageMove(uid,trashPath,{uid:true});
+    let message, moved, trashPath;
+    try {
+      message=await c.fetchOne(uid,{uid:true,envelope:true,internalDate:true,size:true},{uid:true});
+      if(!message) throw new Error("Message not found; refresh the mailbox and try again.");
+      trashPath=await findTrashFolder(c);
+      moved=await c.messageMove(uid,trashPath,{uid:true});
+    } finally { sourceLock.release(); }
     let newUid=moved?.uidMap?.get?.(uid) ?? moved?.uidMap?.get?.(String(uid)) ?? null;
     const trashLock=await c.getMailboxLock(trashPath);
     let uidValidity;
@@ -235,6 +237,7 @@ app.post("/api/mail/trash/:uid/restore",requireAuth,async(req,res)=>{
     "SELECT * FROM mail_trash_items WHERE email=$1 AND trash_uid=$2 AND ($3='' OR trash_uidvalidity=$3) ORDER BY trashed_at DESC LIMIT 1",
     [email,uid,requestedValidity]
   );
+  const record=rows[0]||null;
   await withImap(email,decryptCredential(req.session.mailPasswordEnc),async c=>{
     const trashPath=await findTrashFolder(c), lock=await c.getMailboxLock(trashPath);
     let currentValidity, actualUid=uid;
@@ -246,7 +249,9 @@ app.post("/api/mail/trash/:uid/restore",requireAuth,async(req,res)=>{
     } else if(!record && requestedValidity && currentValidity!==requestedValidity) {
       throw new Error("The Trash mailbox changed since this message was loaded. Refresh Trash and try again.");
     }
-    await c.messageMove(actualUid,record?.original_folder||"INBOX",{uid:true});
+    const moveLock=await c.getMailboxLock(trashPath);
+    try { await c.messageMove(actualUid,record?.original_folder||"INBOX",{uid:true}); }
+    finally { moveLock.release(); }
   });
   if(record) await pool.query("DELETE FROM mail_trash_items WHERE id=$1",[record.id]);
   await audit(email,"mail.message.restored",String(uid),{folder:record?.original_folder||"INBOX",legacyTrashItem:!record});
@@ -311,7 +316,7 @@ app.post("/api/mail/message/:uid/action",requireAuth,async(req,res)=>{
       else if(action==="star") await c.messageFlagsAdd(uid,["\\Flagged"],{uid:true});
       else if(action==="unstar") await c.messageFlagsRemove(uid,["\\Flagged"],{uid:true});
       else {
-        const boxes=[]; for await(const b of c.list()) boxes.push(b);
+        const boxes=await c.list();
         let destination="";
         if(action==="move") {
           destination=String(req.body.destination||"").trim();
@@ -339,7 +344,7 @@ app.post("/api/mail/message/:uid/action",requireAuth,async(req,res)=>{
 
 app.get("/api/mail/folders",requireAuth,async(req,res)=>{
   const folders=await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{
-    const out=[]; for await (const box of c.list()) out.push({path:box.path,name:box.name,delimiter:box.delimiter,specialUse:box.specialUse||null}); return out;
+    const boxes=await c.list(); return boxes.map(box=>({path:box.path,name:box.name,delimiter:box.delimiter,specialUse:box.specialUse||null}));
   }); res.json({folders});
 });
 app.get("/api/mail/messages",requireAuth,async(req,res)=>{
@@ -483,7 +488,7 @@ app.get("/api/mail/rules",requireAuth,async(req,res)=>{const {rows}=await pool.q
 app.post("/api/mail/rules",requireAuth,async(req,res)=>{
   const name=String(req.body.name||"").trim().slice(0,80),field=String(req.body.matchField||""),value=String(req.body.matchValue||"").trim().slice(0,200),action=String(req.body.action||""),actionValue=String(req.body.actionValue||"").trim().slice(0,160);
   if(!name||!value||!['from','subject','to'].includes(field)||!['mark_read','star','move'].includes(action)||(action==='move'&&!actionValue))return res.status(400).json({error:"Complete the rule name, match condition and action."});
-  if(action==='move') await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{const boxes=[];for await(const b of c.list())boxes.push(b);if(!boxes.some(b=>b.path===actionValue))throw new Error("Destination folder does not exist.");});
+  if(action==='move') await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{const boxes=await c.list();if(!boxes.some(b=>b.path===actionValue))throw new Error("Destination folder does not exist.");});
   await withImap(req.session.user.email,decryptCredential(req.session.mailPasswordEnc),async c=>{const lock=await c.getMailboxLock("INBOX");try{await pool.query("INSERT INTO mailbox_rule_state(email,uidvalidity,last_uid) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING",[req.session.user.email,String(c.mailbox?.uidValidity||""),Math.max(0,Number(c.mailbox?.uidNext||1)-1)]);}finally{lock.release();}});
   const {rows}=await pool.query("INSERT INTO mailbox_rules(email,name,match_field,match_value,action,action_value) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,match_field,match_value,action,action_value,enabled,priority",[req.session.user.email,name,field,value,action,actionValue]);await audit(req.session.user.email,"mail.rule.created",name);res.json({rule:rows[0]});
 });
@@ -634,4 +639,4 @@ async function purgeExpiredTrash() {
 }
 setTimeout(purgeExpiredTrash,60000).unref();
 setInterval(purgeExpiredTrash,6*60*60*1000).unref();
-app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.1)`));
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.3.2)`));

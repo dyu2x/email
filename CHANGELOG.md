@@ -1,4 +1,14 @@
-# Changelog — Mesina Farms Webmail 1.3.1
+# Changelog — Mesina Farms Webmail
+
+## 1.3.2 — IMAP Trash hotfix
+
+- Fixed all IMAP folder-list calls to await the Promise-returning `ImapFlow.list()` API.
+- Fixed the Trash restore handler to define and use the selected retention record safely.
+- Kept the source mailbox selected until the message move command completes, preventing UID operations against an unintended selected mailbox.
+- Retained encrypted persistent mailbox credentials and the 25-day automatic Trash retention worker.
+- Kept the v1.3.1 right-click actions and automatic mailbox rules.
+
+# Changelog — Mesina Farms Webmail
 
 ## 1.3.1 — Trash Management & 25-Day Retention
 - Added a message-level **Move to Trash** action instead of immediate deletion.
