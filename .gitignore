@@ -1,0 +1,6 @@
+.env
+backups/
+branding/*
+!branding/.keep
+uploads/
+node_modules/
