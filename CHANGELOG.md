@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.4.2 — Email Images & Reader Spacing Fix
+- Load safe HTTP(S) remote images in HTML emails, with the webmail page URL withheld as the referrer.
+- Resolve inline CID images against the message attachment list and serve them through the authenticated attachment endpoint.
+- Correct the two-pane grid sizing so the message list and reader sit adjacent without a large unused gap.
+- Keep the message list and reader independently scrollable, including on smaller screens.
+- No database migration; existing data, mailbox settings, and configuration are preserved.
+
+
 ## v1.4.1 — Email Reader Layout Hotfix
 - Fixed excessive vertical whitespace and content alignment when reading HTML emails.
 - Constrained email content to the reader pane and aligned table-based layouts to the top.

@@ -1,10 +1,10 @@
-# Mesina Farms Webmail 1.4.1
+# Mesina Farms Webmail 1.4.2
 
 Business webmail for `email.mesina.farm`, using Purelymail IMAP/SMTP, Node.js 22, Docker Compose and PostgreSQL 16.
 
-## Release 1.4.1 — Email Reader Layout Hotfix
+## Release 1.4.2 — Email Images & Reader Spacing Fix
 
-This hotfix corrects oversized vertical whitespace and poor alignment when reading HTML emails. The reader now constrains message content to the available pane, aligns table-based email layouts to the top, removes empty spacer blocks and fixed-height layout attributes, and keeps images responsive. Existing mailbox data, credentials, settings, branding, and database volumes are preserved.
+This hotfix automatically loads HTTP(S) images in HTML emails, resolves inline CID images through the authenticated attachment endpoint, and corrects the two-pane grid so the message list and reader sit next to each other without a large unused gap. The message list and reader remain independently scrollable, and email images remain responsive. Existing mailbox data, credentials, settings, branding, and database volumes are preserved. Remote image hosts can still observe image requests; the webmail page URL is withheld as the HTTP referrer.
 
 This release adds structured advanced search (sender, recipient, subject, date range, unread and starred filters) and Undo Send. Immediate compose sends are queued for a short cancellation window; use the Undo send button in the confirmation dialog to cancel delivery. The default window is 10 seconds and can be set from 5 to 60 seconds with `UNDO_SEND_SECONDS` in `.env`. Attachments are retained in the encrypted-at-rest PostgreSQL-backed send queue until delivery or cancellation.
 
@@ -93,7 +93,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
 
 1. Back up PostgreSQL, `branding/`, `uploads/`, and `.env` securely before changing files.
 2. Stop before running any destructive Docker commands. **Do not run `docker compose down -v`, delete the PostgreSQL volume, or change the Compose project name.**
-3. Extract the v1.4.1 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
+3. Extract the v1.4.2 ZIP to a temporary directory. Copy the new release files over the existing application directory, preserving the existing `.env`, `branding/`, `uploads/`, `backups/`, and the existing directory name.
 4. In the existing application directory, verify that `.env` contains a valid, stable `CREDENTIAL_ENCRYPTION_KEY` (64 hex characters). Keep the existing key if already configured; if the previous release did not have one, generate it once and retain it securely.
 5. Run:
 
@@ -111,7 +111,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
    curl -i http://127.0.0.1:3000/api/health
    ```
 
-   The health response should report version `1.4.1`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
+   The health response should report version `1.4.2`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
 
 The database initialization is additive and creates the new retention tables automatically. No manual SQL migration is required.
 

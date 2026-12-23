@@ -1,19 +1,21 @@
-# v1.4.1 QA report
+# v1.4.2 QA report
 
-## Layout hotfix checks
-- Added reader-pane sizing and responsive HTML email constraints.
-- Added client-side removal of empty spacer blocks and fixed-height table layout attributes.
-- Verified browser JavaScript syntax and stylesheet delivery; live mailbox rendering must still be confirmed against the user's OnlyOffice message.
+## Email image and reader layout checks
+- Added CID lookup for inline images and routed matching images through the authenticated message-attachment endpoint.
+- Enabled HTTP(S) remote images in HTML email bodies with `referrerPolicy="no-referrer"` and lazy loading.
+- Corrected the desktop two-column grid sizing and removed conflicting percentage width from the message-list grid item.
+- Kept the message list and message reader independently scrollable; retained the compact stacked layout on small screens.
+- Browser JavaScript and server JavaScript syntax checks passed.
+- Live mailbox rendering must still be confirmed against the user's OnlyOffice, Rocket.Chat, and ChatGPT messages.
 
 ## Automated checks
-- Node.js syntax checks: run during packaging for server and browser JavaScript.
-- Shell syntax checks: run for installer, updater, and maintenance scripts.
-- Release assertions: verify version tags, retained Trash worker, encrypted credential storage, advanced search controls, Undo Send queue, and attachment persistence.
-- ZIP integrity: verify archive contents with `unzip -t`.
+- Node.js syntax checks: passed for server and browser JavaScript.
+- Shell syntax checks: passed for installer, updater, and maintenance scripts.
+- Release assertions: passed for version tags, retained Trash worker, encrypted credential storage, advanced search controls, Undo Send queue, and attachment persistence.
+- ZIP integrity: verified after packaging.
 
 ## Scope and limitations
 - No live Purelymail SMTP/IMAP delivery test was performed in this build environment.
-- No live Docker deployment or PostgreSQL upgrade was run against the user's production data.
-- Undo Send cancels while the queued record remains in `queued` state; once the worker has claimed the job as `processing`, cancellation is no longer guaranteed.
-- Advanced search date and boolean filters are implemented through IMAP search criteria.
-- Snooze and follow-up reminders are deferred; this release does not claim those features.
+- No live Docker deployment or PostgreSQL upgrade was run against production data.
+- Remote email images are fetched directly from their originating hosts. The webmail page URL is not sent as a referrer, but remote hosts may still observe the request and use tracking pixels.
+- No database migration; existing mailbox data, credentials, settings, and volumes are preserved.
