@@ -81,7 +81,7 @@ const csrf=(req,res,next)=>{
 app.use("/api",csrf);
 
 app.get("/api/health",async(req,res)=>{
-  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.4.0"}); }
+  try { await pool.query("SELECT 1"); res.json({ok:true,app:"Mesina Farms Webmail",version:"1.4.1"}); }
   catch { res.status(503).json({ok:false}); }
 });
 app.get("/api/branding",async(req,res)=>{
@@ -664,4 +664,4 @@ for (const dir of ["/app/branding", "/app/uploads"]) {
     console.error(`Storage directory is not writable: ${dir}. Run scripts/fix-permissions.sh on the host.`, err.message);
   }
 }
-app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.4.0)`));
+app.listen(port,"0.0.0.0",()=>console.log(`Mesina Farms Webmail listening on ${port} (v1.4.1)`));

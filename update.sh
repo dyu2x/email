@@ -11,6 +11,6 @@ fi
 ./scripts/fix-permissions.sh
 docker compose build --pull webmail
 docker compose up -d --no-deps webmail
-printf '\nUpdate deployed. Expected version: 1.4.0\n'
+printf '\nUpdate deployed. Expected version: 1.4.1\n'
 echo "Check: docker compose ps && docker compose logs --since=5m --tail=100 webmail"
 echo "No database volume was removed. Previous image retained for rollback."

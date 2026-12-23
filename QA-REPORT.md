@@ -1,4 +1,9 @@
-# v1.4.0 QA report
+# v1.4.1 QA report
+
+## Layout hotfix checks
+- Added reader-pane sizing and responsive HTML email constraints.
+- Added client-side removal of empty spacer blocks and fixed-height table layout attributes.
+- Verified browser JavaScript syntax and stylesheet delivery; live mailbox rendering must still be confirmed against the user's OnlyOffice message.
 
 ## Automated checks
 - Node.js syntax checks: run during packaging for server and browser JavaScript.
