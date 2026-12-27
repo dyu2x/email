@@ -1,5 +1,6 @@
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { simpleParser } from "mailparser";
 import sanitizeHtml from "sanitize-html";
 
@@ -57,5 +58,35 @@ export async function sendMail(email,password,{to,cc,bcc,subject,text,html,attac
     port:Number(process.env.SMTP_PORT || 465), secure:true,
     auth:{user:email,pass:password}, tls:{rejectUnauthorized:true}
   });
-  return transporter.sendMail({from:email,to,cc,bcc,subject,text,html,attachments});
+  const message = {from:email,to,cc,bcc,subject,text,html,attachments};
+  // Build the MIME source once so the exact message submitted through SMTP can
+  // also be appended to the provider's IMAP Sent mailbox.
+  const raw = await new MailComposer(message).compile().build();
+  const info = await transporter.sendMail(message);
+  try {
+    await withImap(email,password,async client => {
+      const boxes = await client.list();
+      let sent = boxes.find(box => String(box.specialUse || "").toLowerCase() === "\\sent");
+      if (!sent) sent = boxes.find(box => /^(sent|sent items|sent mail)$/i.test(box.name || box.path));
+      if (!sent) {
+        const path = "Sent";
+        const existing = boxes.find(box => box.path === path);
+        if (existing) sent = existing;
+        else {
+          await client.mailboxCreate(path);
+          sent = {path};
+        }
+      }
+      await client.append(sent.path, raw, {flags:["\\Seen","\\Sent"]});
+      info.sentCopySaved = true;
+      info.sentFolder = sent.path;
+    });
+  } catch (error) {
+    // SMTP has already accepted the message. Do not report the whole send as
+    // failed (which could cause a duplicate retry); expose the copy failure.
+    info.sentCopySaved = false;
+    info.sentCopyError = String(error.message || error).slice(0,300);
+    console.error("Email sent, but saving its Sent copy failed:", info.sentCopyError);
+  }
+  return info;
 }

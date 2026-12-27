@@ -113,3 +113,30 @@ button:focus-visible,a:focus-visible{outline:3px solid #d8a33a88;outline-offset:
 .html-email img{display:inline-block;max-width:100%!important;height:auto!important;vertical-align:middle}
 @media(max-width:850px){.mail-layout{grid-template-columns:minmax(270px,42%) minmax(0,1fr)}.message-list{width:auto;min-width:0}}
 @media(max-width:600px){.mail-layout{display:flex;flex-direction:column}.message-list{width:100%;min-width:0;max-height:38vh}.message-view{width:100%;min-height:45vh}}
+
+
+/* Mesina Farms shared workspace system — aligned with CRM v2.11.x */
+:root{--primary:#2563eb;--accent:#d6a84b;--ink:#172033;--muted:#718096;--line:#e5e7eb;--bg:#f8fafc;--card:#fff}
+body{font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px;background:#f8fafc;color:#172033}
+.workspace{height:100vh;min-height:620px;background:#f8fafc}
+.sidebar{width:248px;background:#111c2e;color:#e5eaf2;border-right:1px solid #25344b;padding:20px 14px;box-shadow:none}
+.brand-row{margin:3px 6px 28px;gap:11px}.brand-row b{color:#f8fafc;font-size:14px}.brand-row small{color:#9aa9bf;font-size:9px;letter-spacing:1.35px}
+.brand-mark{background:#263958;border-radius:10px}.brand-mark.small{width:36px;height:36px}
+.sidebar .primary{background:#2563eb;border-radius:8px;box-shadow:none}.compose{margin:0 3px 24px;padding:11px 14px}
+.sidebar nav{gap:4px}.nav-item{color:#c2ccda;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:550;transition:background .15s,color .15s}
+.nav-item:hover,.nav-item.active{background:#263958;color:#fff}
+.sidebar-bottom{gap:3px}.sidebar-bottom .nav-item{font-size:12px}
+.main{background:#f8fafc}.topbar{height:76px;padding:15px 26px;background:#fff;border-bottom:1px solid #e5e7eb}
+.topbar h2{font-size:20px;font-weight:650;color:#172033}.eyebrow{font-size:10px;letter-spacing:1.45px;color:#64748b}
+.user-chip{font-size:12px;color:#475569}.avatar{background:#e8eef8;color:#27446e}
+.mail-layout{height:calc(100vh - 76px);padding:18px;gap:14px;grid-template-columns:minmax(300px,370px) minmax(0,1fr)}
+.message-list,.message-view{background:#fff;border:1px solid #e5e7eb;border-radius:11px;overflow:hidden}
+.message-list{border-right:1px solid #e5e7eb}.list-toolbar{padding:12px;border-bottom:1px solid #edf0f4}
+.list-toolbar input,.login-card input,.field input,.field textarea,.field select{border:1px solid #dbe1ea;border-radius:8px;background:#fff;color:#172033;padding:10px 11px;outline-color:#2563eb}
+.icon-btn{background:#f1f5f9;color:#475569;border-radius:8px;font-size:17px;min-width:36px}
+.message-row{padding:14px 15px;border-bottom:1px solid #edf0f4}.message-row:hover,.message-row.selected{background:#f5f8fc}
+.message-row.unread .sender,.message-row.unread .subject{color:#172033}.sender{font-size:12px}.subject{font-size:12px}.preview{font-size:11px}
+.message-view{padding:26px}.secondary{background:#eef2f7;color:#334155;border-radius:8px}.primary{background:#2563eb;border-radius:8px}
+.modal-card{border:1px solid #e5e7eb;border-radius:13px;padding:26px}.toast{border-radius:9px}
+.login-shell{background:#f1f5f9}.login-card{border-radius:14px;border:1px solid #e5e7eb;box-shadow:0 12px 35px #17203312;padding:36px}.login-card h1{font-size:26px;font-weight:650}
+@media(max-width:760px){.workspace{min-height:0}.sidebar{width:68px;padding:14px 8px}.brand-row{margin:4px 0 20px}.mail-layout{padding:8px;gap:8px}.message-list,.message-view{border-radius:9px}.topbar{height:70px;padding:12px 14px}.mail-layout{height:calc(100vh - 70px)}}

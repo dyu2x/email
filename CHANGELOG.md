@@ -25,3 +25,14 @@
 ## v1.3.4 — Stability & Reliability Hotfix
 - Improved upload permission handling, error responses, and health checks.
 - Preserved 25-day Trash retention and encrypted persistent mailbox credentials.
+
+
+## 1.4.3 — 2026-12-27
+- Updated the Webmail workspace to the shared Mesina Farms CRM visual language: system font stack, compact header, navy navigation, consistent spacing, cards, borders and controls.
+- Preserved Purelymail mailbox authentication, mailbox folders, message list, reading pane, composer, profile preferences and existing light/dark preference behavior.
+- No changes to Purelymail account/session policy in this release.
+
+## v1.4.4 — Sent Folder Reliability Fix
+- After successful SMTP delivery, append the submitted message to the provider Sent mailbox using IMAP.
+- Detect the provider Sent special-use mailbox and point the Sent navigation item to its actual folder path.
+- Preserve successful delivery status if Sent-copy storage fails, avoiding unsafe automatic retries.\n

@@ -1,8 +1,8 @@
-# Mesina Farms Webmail 1.4.2
+# Mesina Farms Webmail 1.4.3
 
 Business webmail for `email.mesina.farm`, using Purelymail IMAP/SMTP, Node.js 22, Docker Compose and PostgreSQL 16.
 
-## Release 1.4.2 — Email Images & Reader Spacing Fix
+## Release 1.4.3 — CRM-aligned workspace
 
 This hotfix automatically loads HTTP(S) images in HTML emails, resolves inline CID images through the authenticated attachment endpoint, and corrects the two-pane grid so the message list and reader sit next to each other without a large unused gap. The message list and reader remain independently scrollable, and email images remain responsive. Existing mailbox data, credentials, settings, branding, and database volumes are preserved. Remote image hosts can still observe image requests; the webmail page URL is withheld as the HTTP referrer.
 
@@ -111,7 +111,7 @@ The app listens on `127.0.0.1:3000` by default. Configure the reverse proxy for 
    curl -i http://127.0.0.1:3000/api/health
    ```
 
-   The health response should report version `1.4.2`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
+   The health response should report version `1.4.3`. Sign in to each mailbox once after deployment to register its encrypted credential for automatic Trash cleanup.
 
 The database initialization is additive and creates the new retention tables automatically. No manual SQL migration is required.
 
@@ -153,3 +153,13 @@ Right-click any message in the message list to reply, reply all, forward, archiv
 Run `sudo ./update.sh` from the existing installation directory. The updater creates a PostgreSQL backup and an assets backup, repairs the host bind-mount permissions, rebuilds only the Webmail service, and does not remove the PostgreSQL volume or prune the previous image. Keep the existing `.env` and `CREDENTIAL_ENCRYPTION_KEY`.
 
 Branding logo uploads accept PNG, JPG and WEBP up to 2 MB. The app logs a clear warning at startup if `/app/branding` or `/app/uploads` is not writable.
+
+
+## Independent fresh installation
+
+Run `./install.sh` from this Webmail package directory. The first run creates a private `.env` template (and generates secrets where supported); configure the remaining provider credentials and run the command again. The installer validates the Compose configuration and starts only this application's services. It never runs `down -v`, removes named volumes, or deletes existing database data. Back up existing deployments before replacing application files.
+
+
+## Release 1.4.3 — CRM-aligned workspace
+
+The workspace now shares the Mesina Farms CRM typography, navigation styling, spacing, card treatment and controls. A Webmail About section lists the recent release history. Purelymail authentication, mailbox features and independent Purelymail session behavior are unchanged. Use `./install.sh` for a standalone deployment; it does not remove persistent volumes.

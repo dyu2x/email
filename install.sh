@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ "$(id -u)" -ne 0 ]]; then echo "Run install.sh as root (sudo ./install.sh) so storage permissions can be configured." >&2; exit 1; fi
-if ! command -v docker >/dev/null 2>&1; then echo "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/ubuntu"; exit 1; fi
-if ! docker compose version >/dev/null 2>&1; then echo "Docker Compose plugin is required."; exit 1; fi
-if [[ ! -f .env ]]; then cp .env.example .env; echo "Created .env. Edit it and set API token, admin email and secrets, then run ./install.sh again."; exit 0; fi
-grep -q 'REPLACE_WITH' .env && { echo "Replace all REPLACE_WITH values in .env first."; exit 1; } || true
-key="$(sed -n 's/^CREDENTIAL_ENCRYPTION_KEY=//p' .env | tail -n1 | tr -d '\r\"\047')"
-if [[ ! "$key" =~ ^[a-fA-F0-9]{64}$ ]]; then
-  echo "CREDENTIAL_ENCRYPTION_KEY must be exactly 64 hexadecimal characters (generate with: openssl rand -hex 32)."
-  exit 1
+command -v docker >/dev/null || { echo "Docker is required."; exit 1; }
+docker compose version >/dev/null || { echo "Docker Compose plugin is required."; exit 1; }
+if [ ! -f .env ]; then cp .env.example .env; chmod 600 .env;
+  if command -v openssl >/dev/null; then
+    sed -i.bak "s/REPLACE_WITH_AT_LEAST_64_RANDOM_CHARACTERS/$(openssl rand -hex 48)/; s/REPLACE_WITH_64_HEX_CHARACTERS/$(openssl rand -hex 32)/; s/REPLACE_WITH_A_LONG_RANDOM_PASSWORD/$(openssl rand -hex 24)/" .env; rm -f .env.bak
+  fi
+  echo "Created .env. Set APP_URL, BOOTSTRAP_ADMIN_EMAIL and PURELYMAIL_API_TOKEN, then run ./install.sh again."; exit 2;
 fi
-chmod 600 .env
-mkdir -p branding uploads backups
-./scripts/fix-permissions.sh
-docker compose build --pull
-docker compose up -d
-echo "Started Mesina Farms Webmail. Check: docker compose logs -f webmail"
+if grep -Eq 'REPLACE_WITH|CHANGE_ME' .env; then echo "Please replace placeholders in .env."; exit 2; fi
+docker compose config >/dev/null
+if [ "$(id -u)" -eq 0 ]; then bash scripts/fix-permissions.sh; else echo "Run scripts/fix-permissions.sh as root before starting if the branding/uploads bind mounts are not writable."; fi
+docker compose up -d --build
+echo "Webmail deployment started. Existing volumes are preserved."

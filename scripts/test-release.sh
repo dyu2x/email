@@ -8,10 +8,10 @@ node --check server/src/purelymail.js
 node --check server/public/app.js
 bash -n install.sh update.sh scripts/backup.sh scripts/restore.sh scripts/fix-permissions.sh scripts/test-release.sh
 
-grep -q '"version": "1.4.2"' server/package.json
-grep -q 'version:"1.4.2"' server/src/index.js
-grep -q 'mesina-farms-webmail:1.4.2' docker-compose.yml
-grep -q 'WEBMAIL · v1.4.2' server/public/index.html
+grep -q '"version": "1.4.4"' server/package.json
+grep -q 'version:"1.4.4"' server/src/index.js
+grep -q 'mesina-farms-webmail:1.4.4' docker-compose.yml
+grep -q 'WEBMAIL · v1.4.4' server/public/index.html
 grep -q 'TRASH_RETENTION_DAYS = 25' server/src/index.js
 grep -q 'mail_trash_items' server/src/db.js
 grep -q 'mailbox_credentials' server/src/db.js
@@ -36,7 +36,9 @@ grep -q 'healthcheck:' docker-compose.yml
 grep -q 'docker compose build --pull webmail' update.sh
 if grep -Eq 'for await[^;]*\.list\(' server/src/index.js; then echo 'Invalid async-iterable ImapFlow list() usage remains' >&2; exit 1; fi
 grep -q 'const boxes=await client.list()' server/src/index.js
+grep -q 'new MailComposer(message).compile().build()' server/src/mail.js
+grep -q 'client.append(sent.path, raw' server/src/mail.js
 grep -q 'fix-permissions.sh' install.sh
 grep -q 'fix-permissions.sh' update.sh
 
-echo "Static release checks passed for Mesina Farms Webmail 1.4.2"
+echo "Static release checks passed for Mesina Farms Webmail 1.4.4"

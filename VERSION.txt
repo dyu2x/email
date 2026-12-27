@@ -1,3 +1,1 @@
-Mesina Farms Webmail
-Version: 1.4.2
-Release: Smart Inbox & Productivity
+1.4.4
