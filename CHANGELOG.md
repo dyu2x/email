@@ -36,3 +36,8 @@
 - After successful SMTP delivery, append the submitted message to the provider Sent mailbox using IMAP.
 - Detect the provider Sent special-use mailbox and point the Sent navigation item to its actual folder path.
 - Preserve successful delivery status if Sent-copy storage fails, avoiding unsafe automatic retries.\n
+## v1.4.5 — Sent APPEND and Branding Storage Hotfix
+- Corrected the IMAP APPEND call to pass the message flags in the ImapFlow-supported argument format.
+- Added explicit server confirmation logging for successful Sent-copy storage.
+- Kept SMTP delivery and Sent-copy storage outcomes separate to avoid duplicate sends.
+- Added a host-side storage permission repair script for existing branding and uploads bind mounts.

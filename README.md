@@ -163,3 +163,12 @@ Run `./install.sh` from this Webmail package directory. The first run creates a 
 ## Release 1.4.3 — CRM-aligned workspace
 
 The workspace now shares the Mesina Farms CRM typography, navigation styling, spacing, card treatment and controls. A Webmail About section lists the recent release history. Purelymail authentication, mailbox features and independent Purelymail session behavior are unchanged. Use `./install.sh` for a standalone deployment; it does not remove persistent volumes.
+
+
+## v1.4.5 update notes
+Before rebuilding, repair bind-mount ownership from the extracted release directory:
+```bash
+sudo bash scripts/fix-permissions.sh
+docker compose up -d --build
+```
+This does not remove or recreate the PostgreSQL volume. Do not run `docker compose down -v`.

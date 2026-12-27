@@ -77,9 +77,13 @@ export async function sendMail(email,password,{to,cc,bcc,subject,text,html,attac
           sent = {path};
         }
       }
-      await client.append(sent.path, raw, {flags:["\\Seen","\\Sent"]});
+      // ImapFlow's append() third argument is the flags array itself
+      // (not an object containing a `flags` property).
+      const appendResult = await client.append(sent.path, raw, ["\\Seen","\\Sent"]);
+      if (!appendResult) throw new Error(`IMAP APPEND returned no confirmation for ${sent.path}`);
       info.sentCopySaved = true;
       info.sentFolder = sent.path;
+      console.log(`Sent copy saved to IMAP mailbox "${sent.path}" for ${email}.`);
     });
   } catch (error) {
     // SMTP has already accepted the message. Do not report the whole send as

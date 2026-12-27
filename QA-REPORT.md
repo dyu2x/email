@@ -19,3 +19,10 @@
 - No live Docker deployment or PostgreSQL upgrade was run against production data.
 - Remote email images are fetched directly from their originating hosts. The webmail page URL is not sent as a referrer, but remote hosts may still observe the request and use tracking pixels.
 - No database migration; existing mailbox data, credentials, settings, and volumes are preserved.
+
+
+## v1.4.5 targeted checks
+- Corrected the IMAP APPEND flags argument from an options object to the flags array expected by ImapFlow.
+- Added success logging only after the IMAP APPEND operation resolves.
+- Added host-side recursive ownership and write-permission repair for branding/uploads.
+- Live Purelymail SMTP/IMAP testing is still required before claiming provider-side verification.
